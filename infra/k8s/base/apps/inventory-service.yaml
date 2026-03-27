@@ -49,6 +49,8 @@ spec:
               value: "4005"
             - name: SERVICE_NAME
               value: inventory-service
+            - name: SERVICE_MODE
+              value: api
             - name: NODE_ENV
               valueFrom:
                 configMapKeyRef:

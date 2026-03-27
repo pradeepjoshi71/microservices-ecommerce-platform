@@ -13,6 +13,8 @@ node_min_size        = 1
 node_max_size        = 2
 use_private_nodes    = false
 github_repository    = "your-github-org/microservices-ecommerce-platform"
+enable_media_delivery = false
+media_cors_allowed_origins = ["http://localhost:3000"]
 
 tags = {
   CostProfile = "portfolio-dev"

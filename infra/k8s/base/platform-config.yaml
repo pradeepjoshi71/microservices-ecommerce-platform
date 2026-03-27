@@ -11,4 +11,12 @@ data:
   INVENTORY_SERVICE_URL: http://inventory-service:4005
   PAYMENT_SERVICE_URL: http://payment-service:4006
   NOTIFICATION_SERVICE_URL: http://notification-service:4007
+  SEARCH_BACKEND: postgres
+  OPENSEARCH_URL: http://opensearch:9200
+  OPENSEARCH_INDEX: products
+  MEDIA_CDN_BASE_URL: https://d111111abcdef8.cloudfront.net
+  UNLEASH_URL: http://unleash.unleash.svc.cluster.local:4242/api
+  UNLEASH_APP_NAME: product-service
+  UNLEASH_INSTANCE_ID: product-service-cluster
+  FEATURE_PRODUCT_SEARCH_V2: "false"
   NEXT_PUBLIC_API_BASE_URL: /api/v1

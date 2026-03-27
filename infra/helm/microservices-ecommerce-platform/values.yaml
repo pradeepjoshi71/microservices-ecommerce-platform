@@ -17,6 +17,7 @@ global:
     rabbitmqUrl: amqp://msep:msep-dev-password@rabbitmq:5672
     redisPassword: redis-dev-password
     redisUrl: redis://:redis-dev-password@redis:6379
+    unleashApiToken: ""
 config:
   authServiceUrl: http://auth-service:4001
   productServiceUrl: http://product-service:4002
@@ -25,6 +26,14 @@ config:
   inventoryServiceUrl: http://inventory-service:4005
   paymentServiceUrl: http://payment-service:4006
   notificationServiceUrl: http://notification-service:4007
+  searchBackend: postgres
+  opensearchUrl: http://opensearch:9200
+  opensearchIndex: products
+  mediaCdnBaseUrl: https://d111111abcdef8.cloudfront.net
+  unleashUrl: http://unleash.unleash.svc.cluster.local:4242/api
+  unleashAppName: product-service
+  unleashInstanceId: product-service-cluster
+  featureProductSearchV2: "false"
   nextPublicApiBaseUrl: /api/v1
 
 externalSecrets:
@@ -172,11 +181,20 @@ services:
       PORT: "4002"
       SERVICE_NAME: product-service
       NODE_ENV: production
+      SEARCH_BACKEND: postgres
+      OPENSEARCH_URL: http://opensearch:9200
+      OPENSEARCH_INDEX: products
+      MEDIA_CDN_BASE_URL: https://d111111abcdef8.cloudfront.net
+      UNLEASH_URL: http://unleash.unleash.svc.cluster.local:4242/api
+      UNLEASH_APP_NAME: product-service
+      UNLEASH_INSTANCE_ID: product-service-cluster
+      FEATURE_PRODUCT_SEARCH_V2: "false"
     secretEnv:
       DATABASE_URL: PRODUCT_DATABASE_URL
       REDIS_URL: REDIS_URL
       PRODUCT_ADMIN_KEY: PRODUCT_ADMIN_KEY
       RABBITMQ_URL: RABBITMQ_URL
+      UNLEASH_API_TOKEN: UNLEASH_API_TOKEN
     hpa:
       enabled: true
       minReplicas: 2
@@ -269,6 +287,7 @@ services:
     env:
       PORT: "4005"
       SERVICE_NAME: inventory-service
+      SERVICE_MODE: api
       NODE_ENV: production
     secretEnv:
       DATABASE_URL: INVENTORY_DATABASE_URL
@@ -290,6 +309,36 @@ services:
       limits:
         cpu: 750m
         memory: 768Mi
+  - name: inventory-worker
+    image: inventory-service
+    port: 4005
+    replicas: 1
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    serviceEnabled: false
+    env:
+      PORT: "4005"
+      SERVICE_NAME: inventory-worker
+      SERVICE_MODE: worker
+      NODE_ENV: production
+    secretEnv:
+      DATABASE_URL: INVENTORY_DATABASE_URL
+      RABBITMQ_URL: RABBITMQ_URL
+      INTERNAL_SERVICE_TOKEN: INTERNAL_SERVICE_TOKEN
+      PRODUCT_ADMIN_KEY: PRODUCT_ADMIN_KEY
+    hpa:
+      enabled: false
+    pdb:
+      enabled: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 192Mi
+      limits:
+        cpu: 600m
+        memory: 512Mi
   - name: payment-service
     image: payment-service
     port: 4006

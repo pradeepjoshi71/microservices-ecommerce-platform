@@ -8,10 +8,10 @@
 - East-west traffic: Istio service mesh providing mTLS, workload identity, retries, timeouts, and circuit breaking
 - Compatibility layer: Node.js `edge-service` retained for phased migration and internal proxy patterns
 - Core microservices: auth, product, cart, order, inventory, payment, notification
-- Data plane: PostgreSQL, Redis, RabbitMQ
-- Platform: Docker Compose, Kubernetes, Helm, Terraform, GitHub Actions, Argo CD, Argo Rollouts
+- Data plane: PostgreSQL, Redis, RabbitMQ, optional OpenSearch
+- Platform: Docker Compose, Kubernetes, Helm, Terraform, GitHub Actions, Argo CD, Argo Rollouts, KEDA
 - Observability: Prometheus, Grafana, Loki, Promtail, OpenTelemetry, Tempo
-- Security: non-root containers, External Secrets Operator aligned to AWS Secrets Manager, RBAC, NetworkPolicies, Trivy, Checkov, gateway edge controls
+- Security: non-root containers, External Secrets Operator aligned to AWS Secrets Manager, Kyverno governance, Syft, Grype, Cosign, RBAC, NetworkPolicies, and gateway edge controls
 
 ## Service map
 - `frontend`: customer-facing UI and demo shell
@@ -43,6 +43,11 @@
 |-- infra
 |   |-- gateway
 |   |   `-- kong
+|   |-- addons
+|   |-- autoscaling
+|   |-- dr
+|   |-- finops
+|   |-- identity
 |   |-- service-mesh
 |   |   `-- istio
 |   |-- terraform
@@ -211,6 +216,8 @@ make gateway-curl-tests
 make sync-gateway-config
 make mesh-render
 make external-secrets-render
+make keda-render
+make opensearch-addon-render
 make logs
 make down
 ```
@@ -326,6 +333,46 @@ Operational notes:
 - Helm defaults to the external secret model. Set `externalSecrets.enabled=false` only for clusters where the operator is unavailable.
 - The detailed flow, naming conventions, rotation guidance, and Vault comparison are in `docs/secret-management.md`.
 
+## Event-driven autoscaling
+- KEDA now scales RabbitMQ consumers based on queue depth instead of CPU alone.
+- `inventory-service` is split into an always-on API deployment plus a dedicated `inventory-worker` deployment for `order.created` events.
+- `notification-service` can scale on its event backlog without changing the core business flow.
+
+Core commands:
+```bash
+helm repo add kedacore https://kedacore.github.io/charts
+helm repo update
+helm upgrade --install keda kedacore/keda -n keda --create-namespace -f infra/autoscaling/keda/install/values.yaml
+kubectl apply -k infra/autoscaling/keda
+kubectl get scaledobject -n microservices-ecommerce
+```
+
+## Product search and media
+- `product-service` can now switch between PostgreSQL search and OpenSearch search.
+- The `product-search-v2` flag gates the OpenSearch path, which makes relevance and rollout testing safer.
+- Product media can now be supplied as `mediaKey`, which is resolved against `MEDIA_CDN_BASE_URL` for an S3 plus CloudFront-aligned delivery model.
+- The optional in-cluster OpenSearch starter lives under `infra/addons/opensearch`, while Terraform can provision a dedicated S3 plus CloudFront media path for staging and production.
+
+Core commands:
+```bash
+docker compose --profile search up -d opensearch
+kubectl apply -k infra/addons/opensearch
+```
+
+## Supply chain security
+- Image publishing now generates SBOMs with Syft, scans pushed image digests with Grype, and signs images with keyless Cosign.
+- The workflow keeps immutable digest references at the center of the trust chain instead of relying on mutable tags alone.
+
+Relevant file:
+- `.github/workflows/build-and-push.yml`
+
+## Disaster recovery and platform maturity
+- Velero starter values and a daily backup schedule are included under `infra/dr/velero`.
+- Keycloak realm starter assets are included under `infra/identity/keycloak`.
+- Chaos scripts for pod deletion and RabbitMQ outage simulation are included under `scripts/chaos`.
+- Kubecost guidance and starter values are included under `infra/finops/kubecost`.
+- Optional service mesh guidance remains documented in `docs/service-mesh.md`.
+
 ## Kubernetes deployment guide
 1. Install External Secrets Operator:
    - `helm repo add external-secrets https://charts.external-secrets.io`
@@ -355,7 +402,7 @@ terraform -chdir=infra/terraform apply -var-file=environments/dev/terraform.tfva
 
 ## CI/CD explanation
 - `quality.yml`: lint, unit tests, and compose-based smoke validation
-- `build-and-push.yml`: builds each service image and pushes to Amazon ECR using GitHub OIDC
+- `build-and-push.yml`: builds each service image, pushes to Amazon ECR using GitHub OIDC, generates SBOMs, scans digests, and signs images
 - `security-scans.yml`: Trivy filesystem and config scans plus Checkov for Terraform
 - `manifest-validation.yml`: Kustomize render validation, Helm linting, client-side Kubernetes validation, and Kyverno policy checks
 
@@ -379,15 +426,17 @@ terraform -chdir=infra/terraform apply -var-file=environments/dev/terraform.tfva
 - External Secrets Operator with AWS Secrets Manager-aligned secret sourcing
 - IRSA-ready service account pattern for namespace-scoped secret access
 - Kubernetes secrets are still generated at runtime, so EKS secret encryption at rest should be enabled with KMS
+- Kyverno policy-as-code governance for workload hygiene and admission control
+- Syft SBOM generation, Grype image scanning, and Cosign keyless signing in the publish pipeline
 - Kubernetes NetworkPolicies with default deny behavior
 - RBAC resources for platform observability discovery
 - Kong JWT validation, route-scoped rate limiting, CORS handling, request transformation, and request and response logging at the edge
 - Istio `STRICT` mTLS and workload identity-based authorization for east-west calls
-- Kyverno policy-as-code governance for workload hygiene and admission control
 - Trivy and Checkov in CI for image and IaC scanning
 
 ## Scaling strategy
 - HPA on frontend, Kong gateway, edge, auth, product, cart, order, and inventory workloads
+- KEDA queue-length scaling for `inventory-worker` and `notification-service`
 - Pod anti-affinity for critical services to reduce same-node concentration
 - Resource requests and limits on all workloads
 - PDBs on customer-facing and order-critical components
@@ -403,6 +452,7 @@ terraform -chdir=infra/terraform apply -var-file=environments/dev/terraform.tfva
 - EKS is not free-tier friendly; use Docker Compose or local Kubernetes for day-to-day demos.
 - Keep only lightweight managed resources in dev and reserve private-node EKS for staging or production simulations.
 - Use ECR lifecycle rules and small node groups to limit image and compute cost.
+- Keep OpenSearch, Velero, and Kubecost optional in development clusters unless a demo specifically needs them.
 
 ## Free-tier-conscious guidance for Indian developers
 - Use Docker Compose locally for most portfolio demos.
@@ -416,8 +466,17 @@ terraform -chdir=infra/terraform apply -var-file=environments/dev/terraform.tfva
 - [Service Mesh](docs/service-mesh.md)
 - [Policy Governance](docs/policy-governance.md)
 - [Secret Management](docs/secret-management.md)
+- [Event-Driven Autoscaling](docs/event-driven-autoscaling.md)
+- [Search And Media](docs/search-and-media.md)
+- [Feature Flags](docs/feature-flags.md)
+- [Supply Chain Security](docs/supply-chain-security.md)
+- [Identity With Keycloak](docs/identity-keycloak.md)
+- [Disaster Recovery](docs/disaster-recovery.md)
+- [Chaos Engineering](docs/chaos-engineering.md)
+- [FinOps Guidance](docs/finops.md)
 - [Incident Response Runbook](docs/runbooks/incident-response.md)
 - [Backup And Restore Runbook](docs/runbooks/backup-and-restore.md)
+- [Disaster Recovery Runbook](docs/runbooks/disaster-recovery.md)
 - [Rollback Runbook](docs/runbooks/rollback.md)
 - [Secret Rotation Runbook](docs/runbooks/secret-rotation.md)
 - [Known Limitations And Future Enhancements](docs/known-limitations.md)

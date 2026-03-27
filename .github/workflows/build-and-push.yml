@@ -53,7 +53,21 @@ jobs:
         id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Install Syft
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin
+          syft version
+
+      - name: Install Grype
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh | sh -s -- -b /usr/local/bin
+          grype version
+
       - name: Build and push image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -61,4 +75,31 @@ jobs:
           push: true
           tags: |
             ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY_PREFIX }}-${{ matrix.image_name }}:${{ github.sha }}
-            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY_PREFIX }}-${{ matrix.image_name }}:latest
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY_PREFIX }}-${{ matrix.image_name }}:main
+
+      - name: Generate image reference
+        id: image
+        run: |
+          IMAGE_REF="${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY_PREFIX }}-${{ matrix.image_name }}@${{ steps.build.outputs.digest }}"
+          echo "ref=${IMAGE_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SBOM with Syft
+        run: |
+          mkdir -p reports/sbom
+          syft "${{ steps.image.outputs.ref }}" -o spdx-json=reports/sbom/${{ matrix.image_name }}.spdx.json
+
+      - name: Scan image with Grype
+        run: |
+          grype "${{ steps.image.outputs.ref }}" --fail-on high --only-fixed
+
+      - name: Sign image with Cosign keyless
+        env:
+          COSIGN_EXPERIMENTAL: "1"
+        run: |
+          cosign sign --yes "${{ steps.image.outputs.ref }}"
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.image_name }}
+          path: reports/sbom/${{ matrix.image_name }}.spdx.json

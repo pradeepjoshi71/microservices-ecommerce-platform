@@ -218,16 +218,19 @@ await startHttpServer({
   serviceName: config.SERVICE_NAME,
   onStartup: async () => {
     await pool.query("SELECT 1");
-    rabbitMq = await createRabbitMqClient({
-      url: config.RABBITMQ_URL,
-      serviceName: config.SERVICE_NAME,
-      logger: app.locals.logger
-    });
-    await rabbitMq.consume({
-      queue: "inventory-service.orders",
-      bindings: ["order.created"],
-      onMessage: reserveInventoryForOrder
-    });
+
+    if (config.SERVICE_MODE !== "api") {
+      rabbitMq = await createRabbitMqClient({
+        url: config.RABBITMQ_URL,
+        serviceName: config.SERVICE_NAME,
+        logger: app.locals.logger
+      });
+      await rabbitMq.consume({
+        queue: "inventory-service.orders",
+        bindings: ["order.created"],
+        onMessage: reserveInventoryForOrder
+      });
+    }
   },
   onShutdown: async () => {
     await pool.end();

@@ -84,6 +84,7 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+{{- if .serviceEnabled | default true }}
 ---
 apiVersion: v1
 kind: Service
@@ -96,6 +97,7 @@ spec:
     - name: http
       port: {{ .port }}
       targetPort: {{ .port }}
+{{- end }}
 {{- if .hpa.enabled }}
 ---
 apiVersion: autoscaling/v2

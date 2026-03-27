@@ -50,6 +50,16 @@ module "s3" {
   bucket_name = "${local.name_prefix}-artifacts"
 }
 
+module "media_delivery" {
+  count  = var.enable_media_delivery ? 1 : 0
+  source = "./modules/media_delivery"
+
+  bucket_name          = "${local.name_prefix}-product-media"
+  price_class          = var.media_price_class
+  cors_allowed_origins = var.media_cors_allowed_origins
+  tags                 = var.tags
+}
+
 module "eks" {
   source = "./modules/eks"
 

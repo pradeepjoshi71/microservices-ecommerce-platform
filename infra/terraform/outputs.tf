@@ -29,3 +29,11 @@ output "artifact_bucket_name" {
 output "github_actions_role_arn" {
   value = module.iam.github_actions_role_arn
 }
+
+output "media_bucket_name" {
+  value = var.enable_media_delivery ? module.media_delivery[0].bucket_name : null
+}
+
+output "media_cloudfront_domain_name" {
+  value = var.enable_media_delivery ? module.media_delivery[0].cloudfront_domain_name : null
+}

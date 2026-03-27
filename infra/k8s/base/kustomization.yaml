@@ -26,5 +26,6 @@ resources:
   - apps/cart-service.yaml
   - apps/order-service.yaml
   - apps/inventory-service.yaml
+  - apps/inventory-worker.yaml
   - apps/payment-service.yaml
   - apps/notification-service.yaml

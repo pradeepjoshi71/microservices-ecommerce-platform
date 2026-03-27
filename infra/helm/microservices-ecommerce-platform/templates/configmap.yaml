@@ -13,4 +13,12 @@ data:
   INVENTORY_SERVICE_URL: {{ .Values.config.inventoryServiceUrl | quote }}
   PAYMENT_SERVICE_URL: {{ .Values.config.paymentServiceUrl | quote }}
   NOTIFICATION_SERVICE_URL: {{ .Values.config.notificationServiceUrl | quote }}
+  SEARCH_BACKEND: {{ .Values.config.searchBackend | quote }}
+  OPENSEARCH_URL: {{ .Values.config.opensearchUrl | quote }}
+  OPENSEARCH_INDEX: {{ .Values.config.opensearchIndex | quote }}
+  MEDIA_CDN_BASE_URL: {{ .Values.config.mediaCdnBaseUrl | quote }}
+  UNLEASH_URL: {{ .Values.config.unleashUrl | quote }}
+  UNLEASH_APP_NAME: {{ .Values.config.unleashAppName | quote }}
+  UNLEASH_INSTANCE_ID: {{ .Values.config.unleashInstanceId | quote }}
+  FEATURE_PRODUCT_SEARCH_V2: {{ .Values.config.featureProductSearchV2 | quote }}
   NEXT_PUBLIC_API_BASE_URL: {{ .Values.config.nextPublicApiBaseUrl | quote }}

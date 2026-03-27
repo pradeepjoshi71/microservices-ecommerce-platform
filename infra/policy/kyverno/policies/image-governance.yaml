@@ -39,7 +39,7 @@ spec:
             deny:
               conditions:
                 all:
-                  - key: "{{ regex_match('^(ghcr.io/portfolio-dev/microservices-ecommerce-platform/.+|kong:.+|postgres:.+|redis:.+|rabbitmq:.+)$', element.image) }}"
+                  - key: "{{ regex_match('^(ghcr.io/portfolio-dev/microservices-ecommerce-platform/.+|kong:.+|postgres:.+|redis:.+|rabbitmq:.+|opensearchproject/opensearch:.+)$', element.image) }}"
                     operator: Equals
                     value: false
     - name: disallow-latest-image-tag

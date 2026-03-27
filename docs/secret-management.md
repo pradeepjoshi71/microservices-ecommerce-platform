@@ -21,7 +21,7 @@ Recommended AWS Secrets Manager paths:
 
 | Secret path | Purpose | Expected keys |
 | --- | --- | --- |
-| `/microservices-ecommerce-platform/<env>/shared/application` | Shared application credentials | `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `PRODUCT_ADMIN_KEY` |
+| `/microservices-ecommerce-platform/<env>/shared/application` | Shared application credentials | `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `PRODUCT_ADMIN_KEY`, `UNLEASH_API_TOKEN` |
 | `/microservices-ecommerce-platform/<env>/platform/postgres` | PostgreSQL bootstrap and service connection strings | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `AUTH_DATABASE_URL`, `PRODUCT_DATABASE_URL`, `ORDER_DATABASE_URL`, `INVENTORY_DATABASE_URL` |
 | `/microservices-ecommerce-platform/<env>/platform/rabbitmq` | RabbitMQ bootstrap credentials and URL | `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`, `RABBITMQ_URL` |
 | `/microservices-ecommerce-platform/<env>/platform/redis` | Redis password and client URL | `REDIS_PASSWORD`, `REDIS_URL` |
@@ -81,7 +81,7 @@ docker compose up --build -d
 Compose now expects:
 - `REDIS_PASSWORD` and `REDIS_URL`
 - `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`, and `RABBITMQ_URL`
-- `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, and `PRODUCT_ADMIN_KEY`
+- `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `PRODUCT_ADMIN_KEY`, and optionally `UNLEASH_API_TOKEN`
 
 This keeps the local path portfolio-feasible while making the cluster path production-representative.
 

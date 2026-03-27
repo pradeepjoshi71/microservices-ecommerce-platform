@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 
-.PHONY: install lint test up down up-observability down-observability migrate seed smoke k6 logs validate-k8s helm-template terraform-fmt terraform-plan-dev k8s-dev sync-gateway-config mesh-render policy-render external-secrets-render
+.PHONY: install lint test up down up-observability down-observability migrate seed smoke k6 logs validate-k8s helm-template terraform-fmt terraform-plan-dev k8s-dev sync-gateway-config mesh-render policy-render external-secrets-render keda-render opensearch-addon-render
 
 install:
 	npm install
@@ -56,6 +56,12 @@ policy-render:
 
 external-secrets-render:
 	kubectl kustomize infra/k8s/overlays/dev > /tmp/msep-dev-secrets.yaml
+
+keda-render:
+	kubectl kustomize infra/autoscaling/keda > /tmp/msep-keda.yaml
+
+opensearch-addon-render:
+	kubectl kustomize infra/addons/opensearch > /tmp/msep-opensearch.yaml
 
 helm-template:
 	helm template microservices-ecommerce-platform infra/helm/microservices-ecommerce-platform

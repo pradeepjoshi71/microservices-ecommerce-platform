@@ -13,6 +13,8 @@ node_min_size        = 3
 node_max_size        = 6
 use_private_nodes    = true
 github_repository    = "your-github-org/microservices-ecommerce-platform"
+enable_media_delivery = true
+media_cors_allowed_origins = ["https://shop.example.com"]
 
 tags = {
   CostProfile = "production"

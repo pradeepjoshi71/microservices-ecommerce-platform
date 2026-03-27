@@ -13,6 +13,15 @@ x-common-env: &common-env
   REDIS_PASSWORD: ${REDIS_PASSWORD:-redis-dev-password}
   REDIS_URL: redis://:${REDIS_PASSWORD:-redis-dev-password}@redis:6379
   RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-msep}:${RABBITMQ_DEFAULT_PASS:-msep-dev-password}@rabbitmq:5672
+  SEARCH_BACKEND: ${SEARCH_BACKEND:-postgres}
+  OPENSEARCH_URL: ${OPENSEARCH_URL:-http://opensearch:9200}
+  OPENSEARCH_INDEX: ${OPENSEARCH_INDEX:-products}
+  MEDIA_CDN_BASE_URL: ${MEDIA_CDN_BASE_URL:-https://d111111abcdef8.cloudfront.net}
+  UNLEASH_URL: ${UNLEASH_URL:-}
+  UNLEASH_API_TOKEN: ${UNLEASH_API_TOKEN:-}
+  UNLEASH_APP_NAME: ${UNLEASH_APP_NAME:-product-service}
+  UNLEASH_INSTANCE_ID: ${UNLEASH_INSTANCE_ID:-product-service-local}
+  FEATURE_PRODUCT_SEARCH_V2: ${FEATURE_PRODUCT_SEARCH_V2:-false}
 
 services:
   postgres:
@@ -66,6 +75,28 @@ services:
       interval: 15s
       timeout: 10s
       retries: 5
+
+  opensearch:
+    image: opensearchproject/opensearch:2.14.0
+    container_name: msep-opensearch
+    profiles: ["search"]
+    environment:
+      discovery.type: single-node
+      plugins.security.disabled: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    ports:
+      - "9200:9200"
+    volumes:
+      - ./opensearch-data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
 
   auth-service:
     build:

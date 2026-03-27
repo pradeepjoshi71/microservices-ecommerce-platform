@@ -76,6 +76,24 @@ variable "github_repository" {
   description = "GitHub repository in owner/name format for OIDC deployment role."
 }
 
+variable "enable_media_delivery" {
+  type        = bool
+  description = "Provision an S3 plus CloudFront stack for product media delivery."
+  default     = false
+}
+
+variable "media_price_class" {
+  type        = string
+  description = "CloudFront price class for product media delivery."
+  default     = "PriceClass_100"
+}
+
+variable "media_cors_allowed_origins" {
+  type        = list(string)
+  description = "Origins allowed to request direct media uploads."
+  default     = ["https://shop.example.com"]
+}
+
 variable "tags" {
   type        = map(string)
   description = "Additional tags."

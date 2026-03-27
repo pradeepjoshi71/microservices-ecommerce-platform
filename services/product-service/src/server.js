@@ -1,6 +1,7 @@
 import express from "express";
 import {
   createPgPool,
+  createFeatureFlagClient,
   createRabbitMqClient,
   createRedisConnection,
   createServiceApp,
@@ -10,6 +11,7 @@ import {
   z
 } from "@msep/shared";
 import { config } from "./config.js";
+import { createProductSearchClient } from "./search.js";
 
 await initializeTelemetry(config.SERVICE_NAME);
 
@@ -18,6 +20,8 @@ const pool = createPgPool({ connectionString: config.DATABASE_URL });
 const router = express.Router();
 let redis;
 let rabbitMq;
+let featureFlags;
+let productSearch;
 
 const productSchema = z.object({
   sku: z.string().min(3),
@@ -26,7 +30,8 @@ const productSchema = z.object({
   category: z.string().min(2),
   price: z.coerce.number().positive(),
   currency: z.string().default("INR"),
-  imageUrl: z.string().url()
+  imageUrl: z.string().url().optional(),
+  mediaKey: z.string().min(3).optional()
 });
 
 const defaultProducts = [
@@ -80,6 +85,65 @@ async function invalidateCache() {
   }
 }
 
+function createProductResponse(row) {
+  return {
+    id: row.id,
+    sku: row.sku,
+    name: row.name,
+    description: row.description,
+    category: row.category,
+    price: Number(row.price),
+    currency: row.currency,
+    imageUrl: row.image_url || row.imageUrl,
+    status: row.status,
+    createdAt: row.created_at || row.createdAt,
+    updatedAt: row.updated_at || row.updatedAt
+  };
+}
+
+function resolveImageUrl(payload) {
+  if (payload.mediaKey && config.MEDIA_CDN_BASE_URL) {
+    return `${config.MEDIA_CDN_BASE_URL.replace(/\/$/, "")}/${payload.mediaKey.replace(/^\/+/, "")}`;
+  }
+
+  return payload.imageUrl;
+}
+
+async function syncProductsToSearch(products) {
+  if (!productSearch?.enabled || products.length === 0) {
+    return;
+  }
+
+  for (const product of products) {
+    try {
+      await productSearch.indexProduct(product);
+    } catch (error) {
+      app.locals.logger.error({
+        event: "search.index.sync.failed",
+        productId: product.id,
+        message: error.message
+      });
+    }
+  }
+}
+
+async function bootstrapSearchIndex() {
+  if (!productSearch?.enabled) {
+    return;
+  }
+
+  await productSearch.ensureIndex();
+  const result = await pool.query(
+    `
+      SELECT id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+      FROM products
+      WHERE status = 'active'
+    `
+  );
+
+  await syncProductsToSearch(result.rows.map(createProductResponse));
+}
+
 router.get("/", async (req, res) => {
   const { category, search } = req.query;
   const cacheKey = `products:${category || "all"}:${search || "all"}`;
@@ -90,6 +154,38 @@ router.get("/", async (req, res) => {
     if (cached) {
       res.json(JSON.parse(cached));
       return;
+    }
+
+    const searchV2Enabled = await featureFlags.isEnabled(
+      "product-search-v2",
+      {
+        properties: {
+          category: category || "all"
+        }
+      },
+      config.FEATURE_PRODUCT_SEARCH_V2
+    );
+
+    if (search && config.SEARCH_BACKEND === "opensearch" && searchV2Enabled && productSearch?.enabled) {
+      try {
+        const response = {
+          source: "opensearch",
+          products: await productSearch.searchProducts({
+            searchTerm: search,
+            category
+          })
+        };
+
+        await redis.set(cacheKey, JSON.stringify(response), { EX: 60 });
+        res.json(response);
+        return;
+      } catch (error) {
+        app.locals.logger.error({
+          event: "search.query.failed",
+          backend: "opensearch",
+          message: error.message
+        });
+      }
     }
 
     const clauses = ["status = 'active'"];
@@ -116,19 +212,8 @@ router.get("/", async (req, res) => {
     );
 
     const response = {
-      products: result.rows.map((row) => ({
-        id: row.id,
-        sku: row.sku,
-        name: row.name,
-        description: row.description,
-        category: row.category,
-        price: Number(row.price),
-        currency: row.currency,
-        imageUrl: row.image_url,
-        status: row.status,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at
-      }))
+      source: "postgres",
+      products: result.rows.map(createProductResponse)
     };
 
     await redis.set(cacheKey, JSON.stringify(response), { EX: 60 });
@@ -160,19 +245,7 @@ router.get("/:productId", async (req, res) => {
 
     const row = result.rows[0];
     res.json({
-      product: {
-        id: row.id,
-        sku: row.sku,
-        name: row.name,
-        description: row.description,
-        category: row.category,
-        price: Number(row.price),
-        currency: row.currency,
-        imageUrl: row.image_url,
-        status: row.status,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at
-      }
+      product: createProductResponse(row)
     });
   } catch (_error) {
     res.status(500).json({
@@ -188,6 +261,15 @@ router.post("/admin/products", async (req, res) => {
 
   try {
     const payload = productSchema.parse(req.body);
+    const imageUrl = resolveImageUrl(payload);
+
+    if (!imageUrl) {
+      res.status(400).json({
+        error: { message: "Either imageUrl or mediaKey with MEDIA_CDN_BASE_URL is required" }
+      });
+      return;
+    }
+
     const result = await pool.query(
       `
         INSERT INTO products (sku, name, description, category, price, currency, image_url)
@@ -201,28 +283,17 @@ router.post("/admin/products", async (req, res) => {
         payload.category,
         payload.price,
         payload.currency,
-        payload.imageUrl
+        imageUrl
       ]
     );
 
     await invalidateCache();
     await rabbitMq.publish("product.created", result.rows[0]);
+    await syncProductsToSearch([createProductResponse(result.rows[0])]);
 
     const row = result.rows[0];
     res.status(201).json({
-      product: {
-        id: row.id,
-        sku: row.sku,
-        name: row.name,
-        description: row.description,
-        category: row.category,
-        price: Number(row.price),
-        currency: row.currency,
-        imageUrl: row.image_url,
-        status: row.status,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at
-      }
+      product: createProductResponse(row)
     });
   } catch (error) {
     if (error.name === "ZodError") {
@@ -262,6 +333,7 @@ router.post("/admin/products/seed", async (req, res) => {
 
     for (const item of products) {
       const payload = productSchema.parse(item);
+      const imageUrl = resolveImageUrl(payload);
       const result = await pool.query(
         `
           INSERT INTO products (sku, name, description, category, price, currency, image_url)
@@ -283,7 +355,7 @@ router.post("/admin/products/seed", async (req, res) => {
           payload.category,
           payload.price,
           payload.currency,
-          payload.imageUrl
+          imageUrl
         ]
       );
 
@@ -291,20 +363,9 @@ router.post("/admin/products/seed", async (req, res) => {
     }
 
     await invalidateCache();
+    await syncProductsToSearch(inserted.map(createProductResponse));
     res.json({
-      products: inserted.map((row) => ({
-        id: row.id,
-        sku: row.sku,
-        name: row.name,
-        description: row.description,
-        category: row.category,
-        price: Number(row.price),
-        currency: row.currency,
-        imageUrl: row.image_url,
-        status: row.status,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at
-      }))
+      products: inserted.map(createProductResponse)
     });
   } catch (error) {
     res.status(500).json({
@@ -327,10 +388,27 @@ await startHttpServer({
       serviceName: config.SERVICE_NAME,
       logger: app.locals.logger
     });
+    featureFlags = await createFeatureFlagClient({
+      serviceName: config.SERVICE_NAME,
+      url: config.UNLEASH_URL,
+      apiToken: config.UNLEASH_API_TOKEN,
+      appName: config.UNLEASH_APP_NAME,
+      instanceId: config.UNLEASH_INSTANCE_ID,
+      logger: app.locals.logger
+    });
+    productSearch = createProductSearchClient({
+      endpoint: config.OPENSEARCH_URL,
+      indexName: config.OPENSEARCH_INDEX,
+      username: config.OPENSEARCH_USERNAME,
+      password: config.OPENSEARCH_PASSWORD,
+      logger: app.locals.logger
+    });
+    await bootstrapSearchIndex();
   },
   onShutdown: async () => {
     await pool.end();
     await redis?.quit();
     await rabbitMq?.close();
+    await featureFlags?.close();
   }
 });

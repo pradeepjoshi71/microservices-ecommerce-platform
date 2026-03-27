@@ -1,0 +1,15 @@
+kubecostProductConfigs:
+  clusterName: microservices-ecommerce-platform
+  currencyCode: INR
+
+prometheus:
+  server:
+    global:
+      external_labels:
+        cluster_id: microservices-ecommerce-platform
+
+persistentVolume:
+  enabled: false
+
+networkCosts:
+  enabled: true

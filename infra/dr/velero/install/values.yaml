@@ -1,0 +1,30 @@
+configuration:
+  backupStorageLocation:
+    - name: default
+      provider: aws
+      bucket: msep-prod-velero-backups
+      config:
+        region: ap-south-1
+        s3ForcePathStyle: "false"
+  volumeSnapshotLocation:
+    - name: default
+      provider: aws
+      config:
+        region: ap-south-1
+
+initContainers:
+  - name: velero-plugin-for-aws
+    image: velero/velero-plugin-for-aws:v1.10.1
+    imagePullPolicy: IfNotPresent
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+
+credentials:
+  useSecret: false
+
+serviceAccount:
+  server:
+    create: true
+    annotations:
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/msep-prod-velero

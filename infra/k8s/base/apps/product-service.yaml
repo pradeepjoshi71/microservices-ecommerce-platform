@@ -74,6 +74,52 @@ spec:
                 secretKeyRef:
                   name: platform-secrets
                   key: RABBITMQ_URL
+            - name: SEARCH_BACKEND
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: SEARCH_BACKEND
+            - name: OPENSEARCH_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: OPENSEARCH_URL
+            - name: OPENSEARCH_INDEX
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: OPENSEARCH_INDEX
+            - name: MEDIA_CDN_BASE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: MEDIA_CDN_BASE_URL
+            - name: UNLEASH_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: UNLEASH_URL
+            - name: UNLEASH_APP_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: UNLEASH_APP_NAME
+            - name: UNLEASH_INSTANCE_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: UNLEASH_INSTANCE_ID
+            - name: FEATURE_PRODUCT_SEARCH_V2
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: FEATURE_PRODUCT_SEARCH_V2
+            - name: UNLEASH_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: UNLEASH_API_TOKEN
+                  optional: true
           readinessProbe:
             httpGet:
               path: /readyz

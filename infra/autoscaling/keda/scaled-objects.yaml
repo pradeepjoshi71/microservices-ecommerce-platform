@@ -1,0 +1,51 @@
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq-trigger-auth
+spec:
+  secretTargetRef:
+    - parameter: host
+      name: platform-secrets
+      key: RABBITMQ_URL
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: inventory-worker-rabbitmq
+spec:
+  scaleTargetRef:
+    name: inventory-worker
+  minReplicaCount: 1
+  maxReplicaCount: 8
+  pollingInterval: 15
+  cooldownPeriod: 120
+  triggers:
+    - type: rabbitmq
+      authenticationRef:
+        name: rabbitmq-trigger-auth
+      metadata:
+        protocol: auto
+        queueName: inventory-service.orders
+        mode: QueueLength
+        value: "5"
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: notification-service-rabbitmq
+spec:
+  scaleTargetRef:
+    name: notification-service
+  minReplicaCount: 1
+  maxReplicaCount: 6
+  pollingInterval: 15
+  cooldownPeriod: 120
+  triggers:
+    - type: rabbitmq
+      authenticationRef:
+        name: rabbitmq-trigger-auth
+      metadata:
+        protocol: auto
+        queueName: notification-service.events
+        mode: QueueLength
+        value: "10"

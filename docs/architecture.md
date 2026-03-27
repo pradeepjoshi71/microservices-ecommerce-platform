@@ -7,7 +7,7 @@
 4. Kong applies CORS, route matching, JWT validation, request transformation, and route-scoped rate limiting.
 5. Kong forwards traffic through Istio sidecars to `auth-service`, `product-service`, `cart-service`, `order-service`, `inventory-service`, or `notification-service`.
 6. Meshed workloads communicate over mutual TLS and identify each other by Kubernetes service account.
-7. Core services persist data to PostgreSQL, use Redis for cache and rate-limit state, and publish events to RabbitMQ.
+7. Core services persist data to PostgreSQL, use Redis for cache and rate-limit state, publish events to RabbitMQ, and optionally query OpenSearch for catalog search.
 
 ## Async event flow
 1. `auth-service` emits `user.created`.
@@ -30,6 +30,11 @@
 5. Prometheus scrapes service, sidecar, and collector metrics.
 6. Loki and Promtail centralize edge, mesh, and application logs for correlation by service, route, and correlation ID.
 7. Grafana visualizes metrics, logs, and traces from one place.
+
+## Feature rollout flow
+1. Product search uses a local fallback flag or Unleash-compatible remote evaluation.
+2. `product-search-v2` enables the OpenSearch search path while PostgreSQL remains the safe fallback.
+3. New behaviors can be enabled by environment, percentage rollout, or targeted context without a redeploy.
 
 ## Secret management flow
 1. External Secrets Operator runs in its own namespace and watches the `microservices-ecommerce` namespace for `ExternalSecret` resources.
@@ -86,6 +91,8 @@ flowchart LR
     Product --> Redis["Redis"]
     Cart --> Redis
     Kong --> Redis
+    Product --> Search["OpenSearch"]
+    Product --> Flags["Unleash-Compatible Flags"]
 
     Order --> Payment["payment-service"]
     Auth --> Rabbit["RabbitMQ"]
@@ -102,6 +109,10 @@ flowchart LR
     K8sSecret --> Inventory
     K8sSecret --> Rabbit
     K8sSecret --> Redis
+
+    MediaBucket["S3 Product Media"] --> CDN["CloudFront CDN"]
+    CDN --> Frontend
+    Product --> CDN
 
     Istiod -. xDS and workload certs .-> Kong
     Istiod -. xDS and workload certs .-> Auth
@@ -137,5 +148,6 @@ flowchart LR
 - `edge-service` remains in the repository for phased migration and compatibility testing, but the preferred north-south traffic path is now Kong.
 - Istio adds mTLS, service identity, and failure-handling policies to the east-west path without requiring application code changes.
 - External Secrets Operator removes static application credentials from Git, but synced values still land in Kubernetes `Secret` objects and should be protected with KMS-backed etcd encryption and tight RBAC.
+- KEDA complements HPA by scaling async consumers from RabbitMQ backlog, which is a better signal for worker throughput than CPU alone.
 - The current architecture keeps stateful dependencies inside Kubernetes for demo portability; managed AWS services are the preferred production evolution path.
 - NetworkPolicies, HPA, and PDBs are included to reflect realistic platform guardrails rather than a bare deployment.

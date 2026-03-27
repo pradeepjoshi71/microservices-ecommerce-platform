@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: compliant-checkout-worker
+  namespace: microservices-ecommerce
+  labels:
+    app.kubernetes.io/name: compliant-checkout-worker
+    app.kubernetes.io/part-of: microservices-ecommerce-platform
+  annotations:
+    platform.microservices-ecommerce.io/owner: platform-engineering
+    platform.microservices-ecommerce.io/compliance-tier: baseline
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: compliant-checkout-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: compliant-checkout-worker
+        app.kubernetes.io/part-of: microservices-ecommerce-platform
+      annotations:
+        platform.microservices-ecommerce.io/owner: platform-engineering
+        platform.microservices-ecommerce.io/compliance-tier: baseline
+    spec:
+      containers:
+        - name: compliant-checkout-worker
+          image: ghcr.io/portfolio-dev/microservices-ecommerce-platform/compliant-checkout-worker:v0.1.0
+          ports:
+            - containerPort: 8081
+              name: http
+          env:
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: JWT_SECRET
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8081
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8081
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            privileged: false
+            capabilities:
+              drop: ["ALL"]

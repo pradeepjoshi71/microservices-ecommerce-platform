@@ -1,0 +1,236 @@
+import express from "express";
+import {
+  createPgPool,
+  createRabbitMqClient,
+  createServiceApp,
+  initializeTelemetry,
+  requireInternalToken,
+  startHttpServer,
+  z
+} from "@msep/shared";
+import { config } from "./config.js";
+
+await initializeTelemetry(config.SERVICE_NAME);
+
+const app = createServiceApp({ serviceName: config.SERVICE_NAME });
+const pool = createPgPool({ connectionString: config.DATABASE_URL });
+const router = express.Router();
+const internalMiddleware = requireInternalToken(config.INTERNAL_SERVICE_TOKEN);
+let rabbitMq;
+
+const inventorySeedSchema = z.object({
+  productId: z.string().uuid(),
+  sku: z.string().min(3),
+  availableQuantity: z.coerce.number().int().min(0),
+  reorderThreshold: z.coerce.number().int().min(0).default(5)
+});
+
+const checkSchema = z.object({
+  items: z.array(
+    z.object({
+      productId: z.string().uuid(),
+      quantity: z.coerce.number().int().positive()
+    })
+  )
+});
+
+function assertAdminKey(req, res) {
+  if (req.headers["x-admin-key"] !== config.PRODUCT_ADMIN_KEY) {
+    res.status(403).json({
+      error: { message: "Missing or invalid admin key" }
+    });
+    return false;
+  }
+
+  return true;
+}
+
+router.get("/:productId", async (req, res) => {
+  const result = await pool.query(
+    `
+      SELECT product_id, sku, available_quantity, reserved_quantity, reorder_threshold, updated_at
+      FROM inventory
+      WHERE product_id = $1
+    `,
+    [req.params.productId]
+  );
+
+  if (result.rowCount === 0) {
+    res.status(404).json({
+      error: { message: "Inventory item not found" }
+    });
+    return;
+  }
+
+  const row = result.rows[0];
+  res.json({
+    inventory: {
+      productId: row.product_id,
+      sku: row.sku,
+      availableQuantity: row.available_quantity,
+      reservedQuantity: row.reserved_quantity,
+      reorderThreshold: row.reorder_threshold,
+      updatedAt: row.updated_at
+    }
+  });
+});
+
+router.post("/internal/inventory/check", internalMiddleware, async (req, res) => {
+  try {
+    const payload = checkSchema.parse(req.body);
+    const availability = [];
+
+    for (const item of payload.items) {
+      const result = await pool.query(
+        `
+          SELECT product_id, sku, available_quantity, reserved_quantity
+          FROM inventory
+          WHERE product_id = $1
+        `,
+        [item.productId]
+      );
+
+      const row = result.rows[0];
+      const isAvailable = Boolean(row) && row.available_quantity >= item.quantity;
+
+      availability.push({
+        productId: item.productId,
+        quantityRequested: item.quantity,
+        availableQuantity: row?.available_quantity || 0,
+        reservedQuantity: row?.reserved_quantity || 0,
+        isAvailable,
+        sku: row?.sku || null
+      });
+    }
+
+    res.json({
+      available: availability.every((item) => item.isAvailable),
+      items: availability
+    });
+  } catch (error) {
+    res.status(400).json({
+      error: { message: error.message }
+    });
+  }
+});
+
+router.post("/admin/inventory/seed", async (req, res) => {
+  if (!assertAdminKey(req, res)) {
+    return;
+  }
+
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+
+  try {
+    const seeded = [];
+
+    for (const item of items) {
+      const payload = inventorySeedSchema.parse(item);
+      const result = await pool.query(
+        `
+          INSERT INTO inventory (product_id, sku, available_quantity, reorder_threshold)
+          VALUES ($1, $2, $3, $4)
+          ON CONFLICT (product_id) DO UPDATE
+          SET sku = EXCLUDED.sku,
+              available_quantity = EXCLUDED.available_quantity,
+              reorder_threshold = EXCLUDED.reorder_threshold,
+              updated_at = NOW()
+          RETURNING product_id, sku, available_quantity, reserved_quantity, reorder_threshold, updated_at
+        `,
+        [
+          payload.productId,
+          payload.sku,
+          payload.availableQuantity,
+          payload.reorderThreshold
+        ]
+      );
+
+      seeded.push(result.rows[0]);
+    }
+
+    res.json({
+      items: seeded.map((row) => ({
+        productId: row.product_id,
+        sku: row.sku,
+        availableQuantity: row.available_quantity,
+        reservedQuantity: row.reserved_quantity,
+        reorderThreshold: row.reorder_threshold,
+        updatedAt: row.updated_at
+      }))
+    });
+  } catch (error) {
+    res.status(500).json({
+      error: { message: error.message || "Unable to seed inventory" }
+    });
+  }
+});
+
+app.use("/inventory", router);
+
+async function reserveInventoryForOrder(event) {
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    for (const item of event.items) {
+      const updateResult = await client.query(
+        `
+          UPDATE inventory
+          SET available_quantity = available_quantity - $2,
+              reserved_quantity = reserved_quantity + $2,
+              updated_at = NOW()
+          WHERE product_id = $1
+            AND available_quantity >= $2
+          RETURNING product_id
+        `,
+        [item.productId, item.quantity]
+      );
+
+      if (updateResult.rowCount === 0) {
+        throw new Error(`Insufficient inventory for product ${item.productId}`);
+      }
+    }
+
+    await client.query("COMMIT");
+    await rabbitMq.publish("inventory.updated", {
+      orderId: event.orderId,
+      userId: event.userId,
+      items: event.items
+    });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    await rabbitMq.publish("inventory.insufficient", {
+      orderId: event.orderId,
+      userId: event.userId,
+      error: error.message,
+      items: event.items
+    });
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+await startHttpServer({
+  app,
+  port: config.PORT,
+  serviceName: config.SERVICE_NAME,
+  onStartup: async () => {
+    await pool.query("SELECT 1");
+    rabbitMq = await createRabbitMqClient({
+      url: config.RABBITMQ_URL,
+      serviceName: config.SERVICE_NAME,
+      logger: app.locals.logger
+    });
+    await rabbitMq.consume({
+      queue: "inventory-service.orders",
+      bindings: ["order.created"],
+      onMessage: reserveInventoryForOrder
+    });
+  },
+  onShutdown: async () => {
+    await pool.end();
+    await rabbitMq?.close();
+  }
+});

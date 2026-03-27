@@ -1,0 +1,553 @@
+_format_version: "3.0"
+_transform: true
+
+consumers:
+  - username: platform-jwt-client
+    jwt_secrets:
+      - key: auth-service
+        algorithm: HS256
+        secret: change-me-in-real-environments
+
+services:
+  - name: auth-signup
+    url: http://auth-service:4001/auth/signup
+    routes:
+      - name: auth-signup-route
+        paths:
+          - /api/v1/auth/signup
+        strip_path: true
+        methods:
+          - POST
+          - OPTIONS
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+            - https://staging.shop.example.internal
+          methods:
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: ip
+          minute: 20
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
+  - name: auth-login
+    url: http://auth-service:4001/auth/login
+    routes:
+      - name: auth-login-route
+        paths:
+          - /api/v1/auth/login
+        strip_path: true
+        methods:
+          - POST
+          - OPTIONS
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+            - https://staging.shop.example.internal
+          methods:
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: ip
+          minute: 30
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
+  - name: auth-profile
+    url: http://auth-service:4001/auth/me
+    routes:
+      - name: auth-profile-route
+        paths:
+          - /api/v1/auth/me
+        strip_path: true
+        methods:
+          - GET
+          - OPTIONS
+    plugins:
+      - name: jwt
+        config:
+          claims_to_verify:
+            - exp
+          key_claim_name: iss
+          run_on_preflight: false
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+            - https://staging.shop.example.internal
+          methods:
+            - GET
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: consumer
+          minute: 120
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
+  - name: products-catalog
+    url: http://product-service:4002/products
+    routes:
+      - name: products-catalog-route
+        paths:
+          - /api/v1/products
+        strip_path: true
+        methods:
+          - GET
+          - OPTIONS
+    plugins:
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+            - https://staging.shop.example.internal
+          methods:
+            - GET
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: ip
+          minute: 200
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
+  - name: products-admin
+    url: http://product-service:4002/products/admin/products
+    routes:
+      - name: products-admin-route
+        paths:
+          - /api/v1/admin/products
+        strip_path: true
+        methods:
+          - POST
+          - OPTIONS
+    plugins:
+      - name: jwt
+        config:
+          claims_to_verify:
+            - exp
+          key_claim_name: iss
+          run_on_preflight: false
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+          methods:
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: consumer
+          minute: 20
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
+  - name: cart-api
+    url: http://cart-service:4003/cart
+    routes:
+      - name: cart-route
+        paths:
+          - /api/v1/cart
+        strip_path: true
+        methods:
+          - GET
+          - POST
+          - DELETE
+          - OPTIONS
+    plugins:
+      - name: jwt
+        config:
+          claims_to_verify:
+            - exp
+          key_claim_name: iss
+          run_on_preflight: false
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+            - https://staging.shop.example.internal
+          methods:
+            - GET
+            - POST
+            - DELETE
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: consumer
+          minute: 60
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
+  - name: orders-api
+    url: http://order-service:4004/orders
+    routes:
+      - name: orders-route
+        paths:
+          - /api/v1/orders
+        strip_path: true
+        methods:
+          - GET
+          - POST
+          - OPTIONS
+    plugins:
+      - name: jwt
+        config:
+          claims_to_verify:
+            - exp
+          key_claim_name: iss
+          run_on_preflight: false
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+            - https://staging.shop.example.internal
+          methods:
+            - GET
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: consumer
+          minute: 30
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
+  - name: inventory-admin
+    url: http://inventory-service:4005/inventory/admin/inventory
+    routes:
+      - name: inventory-admin-route
+        paths:
+          - /api/v1/admin/inventory
+        strip_path: true
+        methods:
+          - POST
+          - OPTIONS
+    plugins:
+      - name: jwt
+        config:
+          claims_to_verify:
+            - exp
+          key_claim_name: iss
+          run_on_preflight: false
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+          methods:
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: consumer
+          minute: 20
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
+  - name: notifications-api
+    url: http://notification-service:4007/notifications
+    routes:
+      - name: notifications-route
+        paths:
+          - /api/v1/notifications
+        strip_path: true
+        methods:
+          - GET
+          - OPTIONS
+    plugins:
+      - name: jwt
+        config:
+          claims_to_verify:
+            - exp
+          key_claim_name: iss
+          run_on_preflight: false
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+          methods:
+            - GET
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: consumer
+          minute: 30
+          redis_host: redis
+          redis_port: 6379
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout

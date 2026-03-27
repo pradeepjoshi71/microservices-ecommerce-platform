@@ -1,0 +1,58 @@
+import path from "node:path";
+import process from "node:process";
+import { spawn } from "node:child_process";
+
+const root = process.cwd();
+const services = [
+  {
+    migrations: "services/auth-service/migrations",
+    connectionString:
+      process.env.AUTH_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/auth_db"
+  },
+  {
+    migrations: "services/product-service/migrations",
+    connectionString:
+      process.env.PRODUCT_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/catalog_db"
+  },
+  {
+    migrations: "services/order-service/migrations",
+    connectionString:
+      process.env.ORDER_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/order_db"
+  },
+  {
+    migrations: "services/inventory-service/migrations",
+    connectionString:
+      process.env.INVENTORY_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/inventory_db"
+  }
+];
+
+function runMigration(migrations, connectionString) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [
+        path.join(root, "scripts/migrations/run-service.mjs"),
+        path.join(root, migrations),
+        connectionString
+      ],
+      { stdio: "inherit" }
+    );
+
+    child.on("exit", (code) => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+
+      reject(new Error(`Migration failed for ${migrations} with code ${code}`));
+    });
+  });
+}
+
+for (const service of services) {
+  await runMigration(service.migrations, service.connectionString);
+}

@@ -1,0 +1,30 @@
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+metadata:
+  name: microservices-ecommerce-istio
+spec:
+  profile: minimal
+  meshConfig:
+    accessLogFile: /dev/stdout
+    enablePrometheusMerge: true
+    defaultProviders:
+      metrics:
+        - prometheus
+      accessLogging:
+        - envoy
+  components:
+    ingressGateways:
+      - name: istio-ingressgateway
+        enabled: false
+    egressGateways:
+      - name: istio-egressgateway
+        enabled: false
+    pilot:
+      k8s:
+        resources:
+          requests:
+            cpu: 200m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi

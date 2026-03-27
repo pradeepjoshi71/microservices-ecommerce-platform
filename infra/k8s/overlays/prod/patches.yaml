@@ -1,0 +1,108 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+data:
+  NODE_ENV: production
+  NEXT_PUBLIC_API_BASE_URL: https://shop.example.com/api/v1
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: platform-secret-reader
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/msep-prod-platform-secret-reader
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: platform-secrets
+spec:
+  refreshInterval: 1h
+  dataFrom:
+    - extract:
+        key: /microservices-ecommerce-platform/prod/shared/application
+    - extract:
+        key: /microservices-ecommerce-platform/prod/platform/postgres
+    - extract:
+        key: /microservices-ecommerce-platform/prod/platform/rabbitmq
+    - extract:
+        key: /microservices-ecommerce-platform/prod/platform/redis
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: platform-ingress
+spec:
+  rules:
+    - host: shop.example.com
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong-gateway
+spec:
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-service
+spec:
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+spec:
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+spec:
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cart-service
+spec:
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+spec:
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-service
+spec:
+  replicas: 3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-service
+spec:
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+spec:
+  replicas: 2

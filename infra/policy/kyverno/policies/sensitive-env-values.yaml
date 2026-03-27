@@ -1,0 +1,57 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: msep-sensitive-env-governance
+  annotations:
+    policies.kyverno.io/title: Sensitive Environment Variable Governance
+    policies.kyverno.io/category: DevSecOps
+    policies.kyverno.io/severity: medium
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: block-hardcoded-sensitive-env-values
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - Rollout
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kyverno
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - istio-system
+                - argocd
+              names:
+                - postgres
+                - redis
+                - rabbitmq
+      validate:
+        message: Sensitive environment variables must be sourced from Secrets and must not be hardcoded.
+        foreach:
+          - list: "request.object.spec.template.spec.containers[].env[]"
+            deny:
+              conditions:
+                all:
+                  - key: "{{ element.name }}"
+                    operator: AnyIn
+                    value:
+                      - JWT_SECRET
+                      - INTERNAL_SERVICE_TOKEN
+                      - PRODUCT_ADMIN_KEY
+                      - POSTGRES_PASSWORD
+                      - RABBITMQ_DEFAULT_PASS
+                      - AUTH_DATABASE_URL
+                      - PRODUCT_DATABASE_URL
+                      - ORDER_DATABASE_URL
+                      - INVENTORY_DATABASE_URL
+                      - RABBITMQ_URL
+                  - key: "{{ element.value || '' }}"
+                    operator: NotEquals
+                    value: ""

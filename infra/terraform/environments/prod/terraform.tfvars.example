@@ -1,0 +1,19 @@
+project_name         = "microservices-ecommerce-platform"
+environment          = "prod"
+aws_region           = "ap-south-1"
+vpc_cidr             = "10.60.0.0/16"
+availability_zones   = ["ap-south-1a", "ap-south-1b"]
+public_subnet_cidrs  = ["10.60.0.0/24", "10.60.1.0/24"]
+private_subnet_cidrs = ["10.60.10.0/24", "10.60.11.0/24"]
+enable_nat_gateway   = true
+cluster_version      = "1.30"
+node_instance_types  = ["m5.large"]
+node_desired_size    = 3
+node_min_size        = 3
+node_max_size        = 6
+use_private_nodes    = true
+github_repository    = "your-github-org/microservices-ecommerce-platform"
+
+tags = {
+  CostProfile = "production"
+}

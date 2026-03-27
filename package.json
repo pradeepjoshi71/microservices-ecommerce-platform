@@ -1,0 +1,28 @@
+{
+  "name": "microservices-ecommerce-platform",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend",
+    "packages/*",
+    "services/*"
+  ],
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "test": "npm run test --workspaces --if-present",
+    "dev:compose": "docker compose up --build",
+    "down:compose": "docker compose down -v",
+    "migrate:all": "node scripts/migrations/run-all.mjs",
+    "seed:dev": "node scripts/seed/dev-seed.mjs",
+    "test:smoke": "node scripts/smoke-tests/api-smoke.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.11.1",
+    "eslint": "^9.11.1",
+    "globals": "^15.9.0"
+  }
+}

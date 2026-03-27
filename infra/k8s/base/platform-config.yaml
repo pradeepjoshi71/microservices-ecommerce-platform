@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+data:
+  NODE_ENV: production
+  AUTH_SERVICE_URL: http://auth-service:4001
+  PRODUCT_SERVICE_URL: http://product-service:4002
+  CART_SERVICE_URL: http://cart-service:4003
+  ORDER_SERVICE_URL: http://order-service:4004
+  INVENTORY_SERVICE_URL: http://inventory-service:4005
+  PAYMENT_SERVICE_URL: http://payment-service:4006
+  NOTIFICATION_SERVICE_URL: http://notification-service:4007
+  NEXT_PUBLIC_API_BASE_URL: /api/v1

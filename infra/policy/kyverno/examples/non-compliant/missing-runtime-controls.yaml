@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: noncompliant-runtime-controls
+  namespace: microservices-ecommerce
+  labels:
+    app.kubernetes.io/name: noncompliant-runtime-controls
+    app.kubernetes.io/part-of: microservices-ecommerce-platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: noncompliant-runtime-controls
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: noncompliant-runtime-controls
+    spec:
+      containers:
+        - name: noncompliant-runtime-controls
+          image: ghcr.io/portfolio-dev/microservices-ecommerce-platform/noncompliant-runtime-controls:v0.1.0

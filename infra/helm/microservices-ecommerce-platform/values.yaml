@@ -1,0 +1,342 @@
+global:
+  nodeEnv: production
+  imageRegistry: ghcr.io/portfolio-dev/microservices-ecommerce-platform
+  imageTag: v0.1.0
+  secrets:
+    jwtSecret: change-me-in-real-environments
+    internalServiceToken: internal-shared-token
+    productAdminKey: portfolio-admin-key
+    postgresUser: postgres
+    postgresPassword: postgres
+    rabbitmqDefaultUser: msep
+    rabbitmqDefaultPass: msep-dev-password
+    authDatabaseUrl: postgres://postgres:postgres@postgres:5432/auth_db
+    productDatabaseUrl: postgres://postgres:postgres@postgres:5432/catalog_db
+    orderDatabaseUrl: postgres://postgres:postgres@postgres:5432/order_db
+    inventoryDatabaseUrl: postgres://postgres:postgres@postgres:5432/inventory_db
+    rabbitmqUrl: amqp://msep:msep-dev-password@rabbitmq:5672
+    redisPassword: redis-dev-password
+    redisUrl: redis://:redis-dev-password@redis:6379
+config:
+  authServiceUrl: http://auth-service:4001
+  productServiceUrl: http://product-service:4002
+  cartServiceUrl: http://cart-service:4003
+  orderServiceUrl: http://order-service:4004
+  inventoryServiceUrl: http://inventory-service:4005
+  paymentServiceUrl: http://payment-service:4006
+  notificationServiceUrl: http://notification-service:4007
+  nextPublicApiBaseUrl: /api/v1
+
+externalSecrets:
+  enabled: true
+  refreshInterval: 15m
+  targetSecretName: platform-secrets
+  secretStore:
+    name: aws-secretsmanager
+    region: ap-south-1
+    serviceAccountName: platform-secret-reader
+    roleArn: arn:aws:iam::123456789012:role/msep-dev-platform-secret-reader
+  remoteRefs:
+    application: /microservices-ecommerce-platform/dev/shared/application
+    postgres: /microservices-ecommerce-platform/dev/platform/postgres
+    rabbitmq: /microservices-ecommerce-platform/dev/platform/rabbitmq
+    redis: /microservices-ecommerce-platform/dev/platform/redis
+
+gateway:
+  enabled: true
+  image: kong:3.7
+  replicas: 2
+  hpa:
+    minReplicas: 2
+    maxReplicas: 5
+    cpuUtilization: 70
+
+ingress:
+  enabled: true
+  className: nginx
+  host: shop.dev.local
+
+platform:
+  postgres:
+    enabled: true
+    image: postgres:16-alpine
+    storage: 10Gi
+  redis:
+    enabled: true
+    image: redis:7-alpine
+  rabbitmq:
+    enabled: true
+    image: rabbitmq:3.13-management-alpine
+
+services:
+  - name: frontend
+    image: frontend
+    port: 3000
+    replicas: 2
+    metricsEnabled: false
+    probePath: /
+    env:
+      PORT: "3000"
+      NODE_ENV: production
+      NEXT_PUBLIC_API_BASE_URL: /api/v1
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      cpuUtilization: 70
+    pdb:
+      enabled: true
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  - name: edge-service
+    image: edge-service
+    port: 8080
+    replicas: 2
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    env:
+      PORT: "8080"
+      SERVICE_NAME: edge-service
+      NODE_ENV: production
+      AUTH_SERVICE_URL: http://auth-service:4001
+      PRODUCT_SERVICE_URL: http://product-service:4002
+      CART_SERVICE_URL: http://cart-service:4003
+      ORDER_SERVICE_URL: http://order-service:4004
+      INVENTORY_SERVICE_URL: http://inventory-service:4005
+      NOTIFICATION_SERVICE_URL: http://notification-service:4007
+    secretEnv:
+      REDIS_URL: REDIS_URL
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+      cpuUtilization: 65
+    pdb:
+      enabled: true
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  - name: auth-service
+    image: auth-service
+    port: 4001
+    replicas: 2
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    env:
+      PORT: "4001"
+      SERVICE_NAME: auth-service
+      NODE_ENV: production
+    secretEnv:
+      DATABASE_URL: AUTH_DATABASE_URL
+      JWT_SECRET: JWT_SECRET
+      RABBITMQ_URL: RABBITMQ_URL
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      cpuUtilization: 70
+    pdb:
+      enabled: true
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  - name: product-service
+    image: product-service
+    port: 4002
+    replicas: 2
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    env:
+      PORT: "4002"
+      SERVICE_NAME: product-service
+      NODE_ENV: production
+    secretEnv:
+      DATABASE_URL: PRODUCT_DATABASE_URL
+      REDIS_URL: REDIS_URL
+      PRODUCT_ADMIN_KEY: PRODUCT_ADMIN_KEY
+      RABBITMQ_URL: RABBITMQ_URL
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+      cpuUtilization: 65
+    pdb:
+      enabled: true
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 150m
+        memory: 256Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+  - name: cart-service
+    image: cart-service
+    port: 4003
+    replicas: 2
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    env:
+      PORT: "4003"
+      SERVICE_NAME: cart-service
+      NODE_ENV: production
+      PRODUCT_SERVICE_URL: http://product-service:4002
+    secretEnv:
+      REDIS_URL: REDIS_URL
+      JWT_SECRET: JWT_SECRET
+      INTERNAL_SERVICE_TOKEN: INTERNAL_SERVICE_TOKEN
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      cpuUtilization: 65
+    pdb:
+      enabled: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 400m
+        memory: 384Mi
+  - name: order-service
+    image: order-service
+    port: 4004
+    replicas: 2
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    env:
+      PORT: "4004"
+      SERVICE_NAME: order-service
+      NODE_ENV: production
+      CART_SERVICE_URL: http://cart-service:4003
+      PAYMENT_SERVICE_URL: http://payment-service:4006
+      INVENTORY_SERVICE_URL: http://inventory-service:4005
+    secretEnv:
+      DATABASE_URL: ORDER_DATABASE_URL
+      JWT_SECRET: JWT_SECRET
+      RABBITMQ_URL: RABBITMQ_URL
+      INTERNAL_SERVICE_TOKEN: INTERNAL_SERVICE_TOKEN
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+      cpuUtilization: 65
+    pdb:
+      enabled: true
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 150m
+        memory: 256Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+  - name: inventory-service
+    image: inventory-service
+    port: 4005
+    replicas: 2
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    env:
+      PORT: "4005"
+      SERVICE_NAME: inventory-service
+      NODE_ENV: production
+    secretEnv:
+      DATABASE_URL: INVENTORY_DATABASE_URL
+      RABBITMQ_URL: RABBITMQ_URL
+      INTERNAL_SERVICE_TOKEN: INTERNAL_SERVICE_TOKEN
+      PRODUCT_ADMIN_KEY: PRODUCT_ADMIN_KEY
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      cpuUtilization: 65
+    pdb:
+      enabled: true
+      minAvailable: 1
+    resources:
+      requests:
+        cpu: 150m
+        memory: 256Mi
+      limits:
+        cpu: 750m
+        memory: 768Mi
+  - name: payment-service
+    image: payment-service
+    port: 4006
+    replicas: 2
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    env:
+      PORT: "4006"
+      SERVICE_NAME: payment-service
+      NODE_ENV: production
+    secretEnv:
+      INTERNAL_SERVICE_TOKEN: INTERNAL_SERVICE_TOKEN
+    hpa:
+      enabled: false
+    pdb:
+      enabled: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+  - name: notification-service
+    image: notification-service
+    port: 4007
+    replicas: 2
+    metricsEnabled: true
+    probePath: /readyz
+    livePath: /healthz
+    metricsPath: /metrics
+    env:
+      PORT: "4007"
+      SERVICE_NAME: notification-service
+      NODE_ENV: production
+    secretEnv:
+      RABBITMQ_URL: RABBITMQ_URL
+    hpa:
+      enabled: false
+    pdb:
+      enabled: false
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi

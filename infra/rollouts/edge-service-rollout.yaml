@@ -1,0 +1,90 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: edge-service
+  labels:
+    app.kubernetes.io/name: edge-service
+    app.kubernetes.io/part-of: microservices-ecommerce-platform
+  annotations:
+    platform.microservices-ecommerce.io/owner: platform-engineering
+    platform.microservices-ecommerce.io/compliance-tier: baseline
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: edge-service
+  strategy:
+    canary:
+      stableService: edge-service-stable
+      canaryService: edge-service-canary
+      steps:
+        - setWeight: 20
+        - pause:
+            duration: 2m
+        - analysis:
+            templates:
+              - templateName: edge-service-success-rate
+        - setWeight: 50
+        - pause:
+            duration: 5m
+        - setWeight: 100
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: edge-service
+        app.kubernetes.io/part-of: microservices-ecommerce-platform
+      annotations:
+        platform.microservices-ecommerce.io/owner: platform-engineering
+        platform.microservices-ecommerce.io/compliance-tier: baseline
+    spec:
+      serviceAccountName: edge-service
+      automountServiceAccountToken: false
+      containers:
+        - name: edge-service
+          image: ghcr.io/portfolio-dev/microservices-ecommerce-platform/edge-service:v0.1.0
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-service-stable
+spec:
+  selector:
+    app.kubernetes.io/name: edge-service
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-service-canary
+spec:
+  selector:
+    app.kubernetes.io/name: edge-service
+  ports:
+    - port: 8080
+      targetPort: 8080

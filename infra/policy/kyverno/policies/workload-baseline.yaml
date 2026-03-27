@@ -1,0 +1,183 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: msep-workload-baseline
+  annotations:
+    policies.kyverno.io/title: Platform Workload Baseline
+    policies.kyverno.io/category: DevSecOps
+    policies.kyverno.io/severity: high
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-workload-labels-and-annotations
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - Rollout
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kyverno
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - istio-system
+                - argocd
+              names:
+                - postgres
+                - redis
+                - rabbitmq
+      validate:
+        message: Workloads must define required platform labels and ownership annotations.
+        pattern:
+          metadata:
+            labels:
+              app.kubernetes.io/name: "?*"
+              app.kubernetes.io/part-of: "?*"
+            annotations:
+              platform.microservices-ecommerce.io/owner: "?*"
+              platform.microservices-ecommerce.io/compliance-tier: "?*"
+          spec:
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: "?*"
+                  app.kubernetes.io/part-of: "?*"
+                annotations:
+                  platform.microservices-ecommerce.io/owner: "?*"
+                  platform.microservices-ecommerce.io/compliance-tier: "?*"
+    - name: require-cpu-and-memory-requests-and-limits
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - Rollout
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kyverno
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - istio-system
+                - argocd
+              names:
+                - postgres
+                - redis
+                - rabbitmq
+      validate:
+        message: Every container must define CPU and memory requests and limits.
+        foreach:
+          - list: "request.object.spec.template.spec.containers[]"
+            pattern:
+              resources:
+                requests:
+                  cpu: "?*"
+                  memory: "?*"
+                limits:
+                  cpu: "?*"
+                  memory: "?*"
+    - name: require-liveness-and-readiness-probes
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - Rollout
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kyverno
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - istio-system
+                - argocd
+              names:
+                - postgres
+                - redis
+                - rabbitmq
+      validate:
+        message: Every container must define liveness and readiness probes.
+        foreach:
+          - list: "request.object.spec.template.spec.containers[]"
+            deny:
+              conditions:
+                any:
+                  - key: livenessProbe
+                    operator: AllNotIn
+                    value: "{{ element.keys(@)[] }}"
+                  - key: readinessProbe
+                    operator: AllNotIn
+                    value: "{{ element.keys(@)[] }}"
+    - name: require-containers-to-run-as-non-root
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - Rollout
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kyverno
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - istio-system
+                - argocd
+              names:
+                - postgres
+                - redis
+                - rabbitmq
+      validate:
+        message: Containers must explicitly run as non-root.
+        foreach:
+          - list: "request.object.spec.template.spec.containers[]"
+            pattern:
+              securityContext:
+                runAsNonRoot: true
+    - name: disallow-privileged-containers
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - Rollout
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kyverno
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - istio-system
+                - argocd
+              names:
+                - postgres
+                - redis
+                - rabbitmq
+      validate:
+        message: Privileged containers are not allowed.
+        foreach:
+          - list: "request.object.spec.template.spec.containers[]"
+            deny:
+              conditions:
+                all:
+                  - key: "{{ element.securityContext.privileged || false }}"
+                    operator: Equals
+                    value: true

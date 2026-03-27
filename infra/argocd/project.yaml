@@ -1,0 +1,15 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: microservices-ecommerce-platform
+  namespace: argocd
+spec:
+  description: GitOps project for the portfolio-grade e-commerce platform
+  sourceRepos:
+    - https://github.com/example/microservices-ecommerce-platform.git
+  destinations:
+    - namespace: microservices-ecommerce
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: "*"
+      kind: "*"

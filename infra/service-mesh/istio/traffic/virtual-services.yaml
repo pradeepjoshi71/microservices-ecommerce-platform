@@ -1,0 +1,141 @@
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: auth-service-routing
+spec:
+  hosts:
+    - auth-service.microservices-ecommerce.svc.cluster.local
+  http:
+    - name: auth-profile-read
+      match:
+        - uri:
+            exact: /auth/me
+          method:
+            exact: GET
+      retries:
+        attempts: 2
+        perTryTimeout: 500ms
+        retryOn: connect-failure,refused-stream,unavailable,5xx
+      timeout: 2s
+      route:
+        - destination:
+            host: auth-service.microservices-ecommerce.svc.cluster.local
+            port:
+              number: 4001
+    - name: auth-write
+      match:
+        - uri:
+            prefix: /auth
+      timeout: 3s
+      route:
+        - destination:
+            host: auth-service.microservices-ecommerce.svc.cluster.local
+            port:
+              number: 4001
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: product-service-routing
+spec:
+  hosts:
+    - product-service.microservices-ecommerce.svc.cluster.local
+  http:
+    - name: product-catalog-read
+      match:
+        - uri:
+            prefix: /products
+          method:
+            exact: GET
+      retries:
+        attempts: 3
+        perTryTimeout: 800ms
+        retryOn: connect-failure,refused-stream,unavailable,5xx
+      timeout: 2s
+      route:
+        - destination:
+            host: product-service.microservices-ecommerce.svc.cluster.local
+            port:
+              number: 4002
+    - name: product-admin-write
+      match:
+        - uri:
+            prefix: /products/admin
+      timeout: 3s
+      route:
+        - destination:
+            host: product-service.microservices-ecommerce.svc.cluster.local
+            port:
+              number: 4002
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: cart-service-routing
+spec:
+  hosts:
+    - cart-service.microservices-ecommerce.svc.cluster.local
+  http:
+    - name: cart-read
+      match:
+        - uri:
+            prefix: /cart
+          method:
+            exact: GET
+      retries:
+        attempts: 2
+        perTryTimeout: 500ms
+        retryOn: connect-failure,refused-stream,unavailable,5xx
+      timeout: 2s
+      route:
+        - destination:
+            host: cart-service.microservices-ecommerce.svc.cluster.local
+            port:
+              number: 4003
+    - name: cart-write
+      match:
+        - uri:
+            prefix: /cart
+      timeout: 3s
+      route:
+        - destination:
+            host: cart-service.microservices-ecommerce.svc.cluster.local
+            port:
+              number: 4003
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: order-service-routing
+spec:
+  hosts:
+    - order-service.microservices-ecommerce.svc.cluster.local
+  http:
+    - name: order-read
+      match:
+        - uri:
+            prefix: /orders
+          method:
+            exact: GET
+      retries:
+        attempts: 2
+        perTryTimeout: 1s
+        retryOn: connect-failure,refused-stream,unavailable,5xx
+      timeout: 3s
+      route:
+        - destination:
+            host: order-service.microservices-ecommerce.svc.cluster.local
+            port:
+              number: 4004
+    - name: order-create
+      match:
+        - uri:
+            exact: /orders
+          method:
+            exact: POST
+      timeout: 5s
+      route:
+        - destination:
+            host: order-service.microservices-ecommerce.svc.cluster.local
+            port:
+              number: 4004

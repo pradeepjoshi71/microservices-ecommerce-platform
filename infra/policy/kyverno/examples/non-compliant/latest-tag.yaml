@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: noncompliant-latest-tag
+  namespace: microservices-ecommerce
+  labels:
+    app.kubernetes.io/name: noncompliant-latest-tag
+    app.kubernetes.io/part-of: microservices-ecommerce-platform
+  annotations:
+    platform.microservices-ecommerce.io/owner: platform-engineering
+    platform.microservices-ecommerce.io/compliance-tier: baseline
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: noncompliant-latest-tag
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: noncompliant-latest-tag
+        app.kubernetes.io/part-of: microservices-ecommerce-platform
+      annotations:
+        platform.microservices-ecommerce.io/owner: platform-engineering
+        platform.microservices-ecommerce.io/compliance-tier: baseline
+    spec:
+      containers:
+        - name: noncompliant-latest-tag
+          image: ghcr.io/portfolio-dev/microservices-ecommerce-platform/noncompliant-latest-tag:latest
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            privileged: false

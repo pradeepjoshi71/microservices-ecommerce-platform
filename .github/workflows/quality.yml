@@ -1,0 +1,63 @@
+name: Quality
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - develop
+
+jobs:
+  lint-and-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    needs: lint-and-unit
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and start platform
+        run: docker compose up --build -d postgres redis rabbitmq auth-service product-service cart-service inventory-service payment-service notification-service order-service edge-service
+
+      - name: Wait for services
+        run: sleep 45
+
+      - name: Run smoke test
+        run: node scripts/smoke-tests/api-smoke.mjs
+
+      - name: Compose logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Shutdown stack
+        if: always()
+        run: docker compose down -v

@@ -1,0 +1,76 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: msep-image-governance
+  annotations:
+    policies.kyverno.io/title: Platform Image Governance
+    policies.kyverno.io/category: DevSecOps
+    policies.kyverno.io/severity: high
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-approved-registries
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - Rollout
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kyverno
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - istio-system
+                - argocd
+              names:
+                - postgres
+                - redis
+                - rabbitmq
+      validate:
+        message: Container images must come from approved registries or image namespaces.
+        foreach:
+          - list: "request.object.spec.template.spec.containers[]"
+            deny:
+              conditions:
+                all:
+                  - key: "{{ regex_match('^(ghcr.io/portfolio-dev/microservices-ecommerce-platform/.+|kong:.+|postgres:.+|redis:.+|rabbitmq:.+)$', element.image) }}"
+                    operator: Equals
+                    value: false
+    - name: disallow-latest-image-tag
+      match:
+        any:
+          - resources:
+              kinds:
+                - Deployment
+                - StatefulSet
+                - Rollout
+      exclude:
+        any:
+          - resources:
+              namespaces:
+                - kyverno
+                - kube-system
+                - kube-public
+                - kube-node-lease
+                - istio-system
+                - argocd
+              names:
+                - postgres
+                - redis
+                - rabbitmq
+      validate:
+        message: Mutable image tags such as latest are not allowed for platform workloads.
+        foreach:
+          - list: "request.object.spec.template.spec.containers[]"
+            deny:
+              conditions:
+                all:
+                  - key: "{{ regex_match('^.+:latest$', element.image) }}"
+                    operator: Equals
+                    value: true

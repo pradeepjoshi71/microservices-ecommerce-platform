@@ -1,0 +1,14 @@
+{
+  "name": "@msep/auth-service",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "@msep/shared": "1.0.0",
+    "bcryptjs": "^2.4.3",
+    "express": "^4.19.2"
+  }
+}

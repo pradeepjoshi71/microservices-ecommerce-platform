@@ -1,0 +1,83 @@
+name: Manifest Validation
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - develop
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.30.0
+
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.15.4
+
+      - name: Render Kustomize overlays
+        run: |
+          kubectl kustomize infra/k8s/overlays/dev > /tmp/dev.yaml
+          kubectl kustomize infra/k8s/overlays/staging > /tmp/staging.yaml
+          kubectl kustomize infra/k8s/overlays/prod > /tmp/prod.yaml
+          kubectl kustomize infra/policy/kyverno/policies > /tmp/kyverno-policies.yaml
+
+      - name: Install PyYAML for manifest filtering
+        run: python -m pip install pyyaml
+
+      - name: Filter custom resources from kubectl client validation sets
+        run: |
+          python .github/scripts/filter-builtin-manifests.py /tmp/dev.yaml /tmp/dev-builtins.yaml
+          python .github/scripts/filter-builtin-manifests.py /tmp/staging.yaml /tmp/staging-builtins.yaml
+          python .github/scripts/filter-builtin-manifests.py /tmp/prod.yaml /tmp/prod-builtins.yaml
+
+      - name: Client-side validate Kustomize output
+        run: |
+          kubectl apply --dry-run=client --validate=false -f /tmp/dev-builtins.yaml
+          kubectl apply --dry-run=client --validate=false -f /tmp/staging-builtins.yaml
+          kubectl apply --dry-run=client --validate=false -f /tmp/prod-builtins.yaml
+
+      - name: Lint Helm chart
+        run: helm lint infra/helm/microservices-ecommerce-platform
+
+      - name: Render Helm chart
+        run: helm template microservices-ecommerce-platform infra/helm/microservices-ecommerce-platform > /tmp/helm.yaml
+
+      - name: Filter custom resources from Helm validation set
+        run: python .github/scripts/filter-builtin-manifests.py /tmp/helm.yaml /tmp/helm-builtins.yaml
+
+      - name: Client-side validate Helm output
+        run: kubectl apply --dry-run=client --validate=false -f /tmp/helm-builtins.yaml
+
+      - name: Install Kyverno CLI
+        run: |
+          KYVERNO_VERSION=v1.15.2
+          curl -sSL -o /tmp/kyverno-cli.tar.gz "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz"
+          tar -xzf /tmp/kyverno-cli.tar.gz -C /tmp
+          sudo mv /tmp/kyverno /usr/local/bin/kyverno
+          kyverno version
+
+      - name: Validate workload manifests against Kyverno policies
+        run: |
+          kyverno apply infra/policy/kyverno/policies --resource infra/k8s/base/apps
+          kyverno apply infra/policy/kyverno/policies --resource infra/k8s/base/platform/kong-gateway.yaml
+          kyverno apply infra/policy/kyverno/policies --resource infra/rollouts/edge-service-rollout.yaml
+
+      - name: Validate compliant example passes
+        run: kyverno apply infra/policy/kyverno/policies --resource infra/policy/kyverno/examples/compliant/compliant-workload.yaml
+
+      - name: Validate non-compliant examples fail
+        run: |
+          if kyverno apply infra/policy/kyverno/policies --resource infra/policy/kyverno/examples/non-compliant; then
+            echo "Expected non-compliant examples to fail policy evaluation."
+            exit 1
+          fi

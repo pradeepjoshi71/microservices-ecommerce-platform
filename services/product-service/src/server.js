@@ -1,0 +1,336 @@
+import express from "express";
+import {
+  createPgPool,
+  createRabbitMqClient,
+  createRedisConnection,
+  createServiceApp,
+  initializeTelemetry,
+  startHttpServer,
+  withRequestContext,
+  z
+} from "@msep/shared";
+import { config } from "./config.js";
+
+await initializeTelemetry(config.SERVICE_NAME);
+
+const app = createServiceApp({ serviceName: config.SERVICE_NAME });
+const pool = createPgPool({ connectionString: config.DATABASE_URL });
+const router = express.Router();
+let redis;
+let rabbitMq;
+
+const productSchema = z.object({
+  sku: z.string().min(3),
+  name: z.string().min(2),
+  description: z.string().min(5),
+  category: z.string().min(2),
+  price: z.coerce.number().positive(),
+  currency: z.string().default("INR"),
+  imageUrl: z.string().url()
+});
+
+const defaultProducts = [
+  {
+    sku: "IPHONE15-128-BLK",
+    name: "iPhone 15 128GB",
+    description: "Apple flagship smartphone with A16 Bionic and dynamic island.",
+    category: "smartphones",
+    price: 72999,
+    currency: "INR",
+    imageUrl:
+      "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=1200&q=80"
+  },
+  {
+    sku: "ONEPLUS12-256-GRN",
+    name: "OnePlus 12 256GB",
+    description: "High-performance Android device with fast charging and bright display.",
+    category: "smartphones",
+    price: 64999,
+    currency: "INR",
+    imageUrl:
+      "https://images.unsplash.com/photo-1598327105666-5b89351aff97?auto=format&fit=crop&w=1200&q=80"
+  },
+  {
+    sku: "SONY-WH1000XM5",
+    name: "Sony WH-1000XM5",
+    description: "Premium wireless noise cancelling headphones for hybrid work and travel.",
+    category: "audio",
+    price: 27990,
+    currency: "INR",
+    imageUrl:
+      "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=1200&q=80"
+  }
+];
+
+function assertAdminKey(req, res) {
+  if (req.headers["x-admin-key"] !== config.PRODUCT_ADMIN_KEY) {
+    res.status(403).json({
+      error: { message: "Missing or invalid admin key" }
+    });
+    return false;
+  }
+
+  return true;
+}
+
+async function invalidateCache() {
+  const keys = await redis.keys("products:*");
+  if (keys.length > 0) {
+    await redis.del(keys);
+  }
+}
+
+router.get("/", async (req, res) => {
+  const { category, search } = req.query;
+  const cacheKey = `products:${category || "all"}:${search || "all"}`;
+
+  try {
+    const cached = await redis.get(cacheKey);
+
+    if (cached) {
+      res.json(JSON.parse(cached));
+      return;
+    }
+
+    const clauses = ["status = 'active'"];
+    const values = [];
+
+    if (category) {
+      values.push(category);
+      clauses.push(`category = $${values.length}`);
+    }
+
+    if (search) {
+      values.push(`%${search}%`);
+      clauses.push(`(name ILIKE $${values.length} OR description ILIKE $${values.length})`);
+    }
+
+    const result = await pool.query(
+      `
+        SELECT id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+        FROM products
+        WHERE ${clauses.join(" AND ")}
+        ORDER BY created_at DESC
+      `,
+      values
+    );
+
+    const response = {
+      products: result.rows.map((row) => ({
+        id: row.id,
+        sku: row.sku,
+        name: row.name,
+        description: row.description,
+        category: row.category,
+        price: Number(row.price),
+        currency: row.currency,
+        imageUrl: row.image_url,
+        status: row.status,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      }))
+    };
+
+    await redis.set(cacheKey, JSON.stringify(response), { EX: 60 });
+    res.json(response);
+  } catch (_error) {
+    res.status(500).json({
+      error: { message: "Unable to list products" }
+    });
+  }
+});
+
+router.get("/:productId", async (req, res) => {
+  try {
+    const result = await pool.query(
+      `
+        SELECT id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+        FROM products
+        WHERE id = $1
+      `,
+      [req.params.productId]
+    );
+
+    if (result.rowCount === 0) {
+      res.status(404).json({
+        error: { message: "Product not found" }
+      });
+      return;
+    }
+
+    const row = result.rows[0];
+    res.json({
+      product: {
+        id: row.id,
+        sku: row.sku,
+        name: row.name,
+        description: row.description,
+        category: row.category,
+        price: Number(row.price),
+        currency: row.currency,
+        imageUrl: row.image_url,
+        status: row.status,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      }
+    });
+  } catch (_error) {
+    res.status(500).json({
+      error: { message: "Unable to fetch product" }
+    });
+  }
+});
+
+router.post("/admin/products", async (req, res) => {
+  if (!assertAdminKey(req, res)) {
+    return;
+  }
+
+  try {
+    const payload = productSchema.parse(req.body);
+    const result = await pool.query(
+      `
+        INSERT INTO products (sku, name, description, category, price, currency, image_url)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+      `,
+      [
+        payload.sku,
+        payload.name,
+        payload.description,
+        payload.category,
+        payload.price,
+        payload.currency,
+        payload.imageUrl
+      ]
+    );
+
+    await invalidateCache();
+    await rabbitMq.publish("product.created", result.rows[0]);
+
+    const row = result.rows[0];
+    res.status(201).json({
+      product: {
+        id: row.id,
+        sku: row.sku,
+        name: row.name,
+        description: row.description,
+        category: row.category,
+        price: Number(row.price),
+        currency: row.currency,
+        imageUrl: row.image_url,
+        status: row.status,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      }
+    });
+  } catch (error) {
+    if (error.name === "ZodError") {
+      res.status(400).json({
+        error: { message: error.errors.map((item) => item.message).join(", ") }
+      });
+      return;
+    }
+
+    if (error.code === "23505") {
+      res.status(409).json({
+        error: { message: "Product SKU already exists" }
+      });
+      return;
+    }
+
+    withRequestContext(app.locals.logger).error({
+      event: "product.create.failed",
+      message: error.message
+    });
+
+    res.status(500).json({
+      error: { message: "Unable to create product" }
+    });
+  }
+});
+
+router.post("/admin/products/seed", async (req, res) => {
+  if (!assertAdminKey(req, res)) {
+    return;
+  }
+
+  const products = Array.isArray(req.body?.products) ? req.body.products : defaultProducts;
+
+  try {
+    const inserted = [];
+
+    for (const item of products) {
+      const payload = productSchema.parse(item);
+      const result = await pool.query(
+        `
+          INSERT INTO products (sku, name, description, category, price, currency, image_url)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)
+          ON CONFLICT (sku) DO UPDATE
+          SET name = EXCLUDED.name,
+              description = EXCLUDED.description,
+              category = EXCLUDED.category,
+              price = EXCLUDED.price,
+              currency = EXCLUDED.currency,
+              image_url = EXCLUDED.image_url,
+              updated_at = NOW()
+          RETURNING id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+        `,
+        [
+          payload.sku,
+          payload.name,
+          payload.description,
+          payload.category,
+          payload.price,
+          payload.currency,
+          payload.imageUrl
+        ]
+      );
+
+      inserted.push(result.rows[0]);
+    }
+
+    await invalidateCache();
+    res.json({
+      products: inserted.map((row) => ({
+        id: row.id,
+        sku: row.sku,
+        name: row.name,
+        description: row.description,
+        category: row.category,
+        price: Number(row.price),
+        currency: row.currency,
+        imageUrl: row.image_url,
+        status: row.status,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      }))
+    });
+  } catch (error) {
+    res.status(500).json({
+      error: { message: error.message || "Unable to seed products" }
+    });
+  }
+});
+
+app.use("/products", router);
+
+await startHttpServer({
+  app,
+  port: config.PORT,
+  serviceName: config.SERVICE_NAME,
+  onStartup: async () => {
+    await pool.query("SELECT 1");
+    redis = await createRedisConnection(config.REDIS_URL);
+    rabbitMq = await createRabbitMqClient({
+      url: config.RABBITMQ_URL,
+      serviceName: config.SERVICE_NAME,
+      logger: app.locals.logger
+    });
+  },
+  onShutdown: async () => {
+    await pool.end();
+    await redis?.quit();
+    await rabbitMq?.close();
+  }
+});

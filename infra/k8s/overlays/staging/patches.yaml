@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+data:
+  NODE_ENV: staging
+  NEXT_PUBLIC_API_BASE_URL: https://staging.shop.example.internal/api/v1
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: platform-secret-reader
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/msep-staging-platform-secret-reader
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: platform-secrets
+spec:
+  refreshInterval: 1h
+  dataFrom:
+    - extract:
+        key: /microservices-ecommerce-platform/staging/shared/application
+    - extract:
+        key: /microservices-ecommerce-platform/staging/platform/postgres
+    - extract:
+        key: /microservices-ecommerce-platform/staging/platform/rabbitmq
+    - extract:
+        key: /microservices-ecommerce-platform/staging/platform/redis
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: platform-ingress
+spec:
+  rules:
+    - host: staging.shop.example.internal
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong-gateway
+spec:
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-service
+spec:
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+spec:
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: product-service
+spec:
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+spec:
+  replicas: 2
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-service
+spec:
+  replicas: 2

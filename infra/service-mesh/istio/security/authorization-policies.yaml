@@ -1,0 +1,65 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: auth-service-allow-approved-callers
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: auth-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/microservices-ecommerce/sa/kong-gateway
+              - cluster.local/ns/microservices-ecommerce/sa/edge-service
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: product-service-allow-approved-callers
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: product-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/microservices-ecommerce/sa/kong-gateway
+              - cluster.local/ns/microservices-ecommerce/sa/edge-service
+              - cluster.local/ns/microservices-ecommerce/sa/cart-service
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: cart-service-allow-approved-callers
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cart-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/microservices-ecommerce/sa/kong-gateway
+              - cluster.local/ns/microservices-ecommerce/sa/edge-service
+              - cluster.local/ns/microservices-ecommerce/sa/order-service
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: order-service-allow-approved-callers
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: order-service
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/microservices-ecommerce/sa/kong-gateway
+              - cluster.local/ns/microservices-ecommerce/sa/edge-service

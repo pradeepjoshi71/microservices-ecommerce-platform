@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+  labels:
+    {{- include "msep.labels" . | nindent 4 }}
+data:
+  NODE_ENV: {{ .Values.global.nodeEnv | quote }}
+  AUTH_SERVICE_URL: {{ .Values.config.authServiceUrl | quote }}
+  PRODUCT_SERVICE_URL: {{ .Values.config.productServiceUrl | quote }}
+  CART_SERVICE_URL: {{ .Values.config.cartServiceUrl | quote }}
+  ORDER_SERVICE_URL: {{ .Values.config.orderServiceUrl | quote }}
+  INVENTORY_SERVICE_URL: {{ .Values.config.inventoryServiceUrl | quote }}
+  PAYMENT_SERVICE_URL: {{ .Values.config.paymentServiceUrl | quote }}
+  NOTIFICATION_SERVICE_URL: {{ .Values.config.notificationServiceUrl | quote }}
+  NEXT_PUBLIC_API_BASE_URL: {{ .Values.config.nextPublicApiBaseUrl | quote }}

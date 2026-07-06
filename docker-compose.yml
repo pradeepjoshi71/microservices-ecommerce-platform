@@ -283,6 +283,19 @@ services:
       - "8001:8001"
       - "8100:8100"
 
+  vault:
+    image: hashicorp/vault:latest
+    container_name: msep-vault
+    profiles: ["secrets"]
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: msep-vault-root-token
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    ports:
+      - "8200:8200"
+    cap_add:
+      - IPC_LOCK
+    command: ["server", "-dev"]
+
   frontend:
     build:
       context: .

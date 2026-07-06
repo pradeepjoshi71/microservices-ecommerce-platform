@@ -7,6 +7,7 @@
 - Cart storage uses Redis only and does not yet persist abandoned-cart analytics.
 - GitOps image promotion is shown structurally, but repository-specific image automation values still need to be wired with your real repo and registry.
 - OpenSearch, Unleash, Keycloak, Velero, and Kubecost are included as realistic starter paths and design assets, but they are not all enabled in the default local stack to keep the project affordable for solo demos.
+- Kong Gateway's community-edition JWT plugin does not support dynamic JWKS URI resolution in db-less mode. Consequently, the edge-service proxy and backend microservices serve as the authoritative JWT verification layer during the RS256 migration.
 
 ## Future enhancements
 - Replace demo PostgreSQL with Amazon RDS and add RDS snapshot automation.

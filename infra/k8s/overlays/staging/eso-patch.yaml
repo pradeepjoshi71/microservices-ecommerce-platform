@@ -1,0 +1,125 @@
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-auth-service
+spec:
+  provider:
+    vault:
+      server: "http://vault-staging.microservices-ecommerce.svc.cluster.local:8200"
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-product-service
+spec:
+  provider:
+    vault:
+      server: "http://vault-staging.microservices-ecommerce.svc.cluster.local:8200"
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-cart-service
+spec:
+  provider:
+    vault:
+      server: "http://vault-staging.microservices-ecommerce.svc.cluster.local:8200"
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-order-service
+spec:
+  provider:
+    vault:
+      server: "http://vault-staging.microservices-ecommerce.svc.cluster.local:8200"
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-inventory-service
+spec:
+  provider:
+    vault:
+      server: "http://vault-staging.microservices-ecommerce.svc.cluster.local:8200"
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-payment-service
+spec:
+  provider:
+    vault:
+      server: "http://vault-staging.microservices-ecommerce.svc.cluster.local:8200"
+---
+apiVersion: external-secrets.io/v1beta1
+kind: SecretStore
+metadata:
+  name: vault-notification-service
+spec:
+  provider:
+    vault:
+      server: "http://vault-staging.microservices-ecommerce.svc.cluster.local:8200"
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: auth-service-secrets
+spec:
+  dataFrom:
+    - extract:
+        key: msep/auth-service/staging
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: product-service-secrets
+spec:
+  dataFrom:
+    - extract:
+        key: msep/product-service/staging
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: cart-service-secrets
+spec:
+  dataFrom:
+    - extract:
+        key: msep/cart-service/staging
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: order-service-secrets
+spec:
+  dataFrom:
+    - extract:
+        key: msep/order-service/staging
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: inventory-service-secrets
+spec:
+  dataFrom:
+    - extract:
+        key: msep/inventory-service/staging
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: payment-service-secrets
+spec:
+  dataFrom:
+    - extract:
+        key: msep/payment-service/staging
+---
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: notification-service-secrets
+spec:
+  dataFrom:
+    - extract:
+        key: msep/notification-service/staging

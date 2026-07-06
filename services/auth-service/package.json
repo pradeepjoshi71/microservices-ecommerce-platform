@@ -4,11 +4,13 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "dev": "node --watch src/server.js",
+    "test": "node --test src/server.test.js"
   },
   "dependencies": {
     "@msep/shared": "1.0.0",
     "bcryptjs": "^2.4.3",
-    "express": "^4.19.2"
+    "express": "^4.19.2",
+    "jose": "^6.2.3"
   }
 }

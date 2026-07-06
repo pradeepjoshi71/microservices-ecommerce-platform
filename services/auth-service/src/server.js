@@ -4,22 +4,56 @@ import {
   authenticateRequest,
   createPgPool,
   createRabbitMqClient,
+  createRedisConnection,
   createServiceApp,
   initializeTelemetry,
-  issueJwt,
   startHttpServer,
   withRequestContext,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
+import jwksRouter from "./routes/jwks.js";
+import { issueJwt } from "./lib/jwt.js";
+import { verifyJwt, initTokenService, revokeToken, isTokenRevoked } from "./services/token.service.js";
 
 await initializeTelemetry(config.SERVICE_NAME);
 
 const app = createServiceApp({ serviceName: config.SERVICE_NAME });
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
 const router = express.Router();
-const authMiddleware = authenticateRequest(config.JWT_SECRET);
+
+const tokenPayloadSchema = z.object({
+  sub: z.string(),
+  email: z.string().email(),
+  role: z.string(),
+  jti: z.string().optional(),
+  exp: z.number().optional()
+});
+
+const authMiddleware = async (req, res, next) => {
+  const authorization = req.headers.authorization;
+
+  if (!authorization?.startsWith("Bearer ")) {
+    res.status(401).json({
+      error: { message: "Missing bearer token" }
+    });
+    return;
+  }
+
+  try {
+    const token = authorization.replace("Bearer ", "");
+    const decoded = await verifyJwt(token);
+    req.user = tokenPayloadSchema.parse(decoded);
+    next();
+  } catch (_error) {
+    res.status(401).json({
+      error: { message: "Invalid or expired token" }
+    });
+  }
+};
+
 let rabbitMq;
+let redis;
 
 const signupSchema = z.object({
   email: z.string().email(),
@@ -48,7 +82,7 @@ router.post("/signup", async (req, res) => {
     );
 
     const user = result.rows[0];
-    const token = issueJwt(
+    const token = await issueJwt(
       {
         sub: user.id,
         email: user.email,
@@ -130,7 +164,7 @@ router.post("/login", async (req, res) => {
       return;
     }
 
-    const token = issueJwt(
+    const token = await issueJwt(
       {
         sub: user.id,
         email: user.email,
@@ -198,6 +232,30 @@ router.get("/me", authMiddleware, async (req, res) => {
   }
 });
 
+router.post("/logout", authMiddleware, async (req, res, next) => {
+  try {
+    if (req.user.jti && req.user.exp) {
+      await revokeToken(req.user.jti, new Date(req.user.exp * 1000));
+    }
+    res.status(200).json({ message: "Logged out successfully" });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/internal/tokens/:jti/revoked", async (req, res) => {
+  try {
+    const { jti } = req.params;
+    const revoked = await isTokenRevoked(jti);
+    res.json({ revoked });
+  } catch (error) {
+    res.status(500).json({ error: { message: error.message } });
+  }
+});
+
+app.use("/.well-known", jwksRouter);
+app.use("/auth/.well-known", jwksRouter);
+
 app.use("/auth", router);
 
 await startHttpServer({
@@ -206,6 +264,8 @@ await startHttpServer({
   serviceName: config.SERVICE_NAME,
   onStartup: async () => {
     await pool.query("SELECT 1");
+    redis = await createRedisConnection(config.REDIS_URL);
+    initTokenService({ pool, redis });
     rabbitMq = await createRabbitMqClient({
       url: config.RABBITMQ_URL,
       serviceName: config.SERVICE_NAME,
@@ -214,6 +274,7 @@ await startHttpServer({
   },
   onShutdown: async () => {
     await pool.end();
+    await redis?.quit();
     await rabbitMq?.close();
   }
 });

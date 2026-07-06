@@ -1,4 +1,4 @@
-import { createProxyMiddleware } from "http-proxy-middleware";
+import { createProxyMiddleware, fixRequestBody } from "http-proxy-middleware";
 import {
   createRedisConnection,
   createServiceApp,
@@ -37,18 +37,20 @@ async function rateLimit(req, res, next) {
 
 function proxyRoute(path, target, rewriteTo) {
   app.use(
-    path,
     createProxyMiddleware({
       target,
       changeOrigin: true,
       proxyTimeout: 5000,
+      pathFilter: path,
       pathRewrite: {
         [`^${path}`]: rewriteTo
+      },
+      on: {
+        proxyReq: fixRequestBody
       }
     })
   );
 }
-
 app.get("/", (_req, res) => {
   res.json({
     platform: "microservices-ecommerce-platform",

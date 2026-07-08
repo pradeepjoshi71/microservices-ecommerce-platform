@@ -7,6 +7,7 @@ import {
   createServiceApp,
   initializeTelemetry,
   startHttpServer,
+  tenantContextMiddleware,
   withRequestContext,
   z
 } from "@msep/shared";
@@ -16,6 +17,7 @@ import { createProductSearchClient } from "./search.js";
 await initializeTelemetry(config.SERVICE_NAME);
 
 const app = createServiceApp({ serviceName: config.SERVICE_NAME });
+app.use(tenantContextMiddleware);
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
 const router = express.Router();
 let redis;
@@ -31,7 +33,9 @@ const productSchema = z.object({
   price: z.coerce.number().positive(),
   currency: z.string().default("INR"),
   imageUrl: z.string().url().optional(),
-  mediaKey: z.string().min(3).optional()
+  mediaKey: z.string().min(3).optional(),
+  tenantId: z.string().uuid().optional(),
+  sellerId: z.string().uuid().optional()
 });
 
 const defaultProducts = [
@@ -96,6 +100,8 @@ function createProductResponse(row) {
     currency: row.currency,
     imageUrl: row.image_url || row.imageUrl,
     status: row.status,
+    tenantId: row.tenant_id || row.tenantId,
+    sellerId: row.seller_id || row.sellerId,
     createdAt: row.created_at || row.createdAt,
     updatedAt: row.updated_at || row.updatedAt
   };
@@ -135,7 +141,7 @@ async function bootstrapSearchIndex() {
   await productSearch.ensureIndex();
   const result = await pool.query(
     `
-      SELECT id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+      SELECT id, sku, name, description, category, price, currency, image_url, status, tenant_id, seller_id, created_at, updated_at
       FROM products
       WHERE status = 'active'
     `
@@ -146,7 +152,8 @@ async function bootstrapSearchIndex() {
 
 router.get("/", async (req, res) => {
   const { category, search } = req.query;
-  const cacheKey = `products:${category || "all"}:${search || "all"}`;
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+  const cacheKey = `products:${tenantId}:${category || "all"}:${search || "all"}`;
 
   try {
     const cached = await redis.get(cacheKey);
@@ -172,7 +179,8 @@ router.get("/", async (req, res) => {
           source: "opensearch",
           products: await productSearch.searchProducts({
             searchTerm: search,
-            category
+            category,
+            tenantId
           })
         };
 
@@ -188,8 +196,8 @@ router.get("/", async (req, res) => {
       }
     }
 
-    const clauses = ["status = 'active'"];
-    const values = [];
+    const clauses = ["status = 'active'", "tenant_id = $1"];
+    const values = [tenantId];
 
     if (category) {
       values.push(category);
@@ -203,7 +211,7 @@ router.get("/", async (req, res) => {
 
     const result = await pool.query(
       `
-        SELECT id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+        SELECT id, sku, name, description, category, price, currency, image_url, status, tenant_id, seller_id, created_at, updated_at
         FROM products
         WHERE ${clauses.join(" AND ")}
         ORDER BY created_at DESC
@@ -226,14 +234,15 @@ router.get("/", async (req, res) => {
 });
 
 router.get("/:productId", async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
   try {
     const result = await pool.query(
       `
-        SELECT id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+        SELECT id, sku, name, description, category, price, currency, image_url, status, tenant_id, seller_id, created_at, updated_at
         FROM products
-        WHERE id = $1
+        WHERE id = $1 AND tenant_id = $2
       `,
-      [req.params.productId]
+      [req.params.productId, tenantId]
     );
 
     if (result.rowCount === 0) {
@@ -261,6 +270,8 @@ router.post("/admin/products", async (req, res) => {
 
   try {
     const payload = productSchema.parse(req.body);
+    const tenantId = req.tenantId || payload.tenantId || "00000000-0000-0000-0000-000000000000";
+    const sellerId = payload.sellerId || req.headers["x-seller-id"] || null;
     const imageUrl = resolveImageUrl(payload);
 
     if (!imageUrl) {
@@ -272,9 +283,9 @@ router.post("/admin/products", async (req, res) => {
 
     const result = await pool.query(
       `
-        INSERT INTO products (sku, name, description, category, price, currency, image_url)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+        INSERT INTO products (sku, name, description, category, price, currency, image_url, tenant_id, seller_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        RETURNING id, sku, name, description, category, price, currency, image_url, status, tenant_id, seller_id, created_at, updated_at
       `,
       [
         payload.sku,
@@ -283,7 +294,9 @@ router.post("/admin/products", async (req, res) => {
         payload.category,
         payload.price,
         payload.currency,
-        imageUrl
+        imageUrl,
+        tenantId,
+        sellerId
       ]
     );
 
@@ -333,11 +346,13 @@ router.post("/admin/products/seed", async (req, res) => {
 
     for (const item of products) {
       const payload = productSchema.parse(item);
+      const tenantId = req.tenantId || payload.tenantId || "00000000-0000-0000-0000-000000000000";
+      const sellerId = payload.sellerId || req.headers["x-seller-id"] || null;
       const imageUrl = resolveImageUrl(payload);
       const result = await pool.query(
         `
-          INSERT INTO products (sku, name, description, category, price, currency, image_url)
-          VALUES ($1, $2, $3, $4, $5, $6, $7)
+          INSERT INTO products (sku, name, description, category, price, currency, image_url, tenant_id, seller_id)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
           ON CONFLICT (sku) DO UPDATE
           SET name = EXCLUDED.name,
               description = EXCLUDED.description,
@@ -345,8 +360,10 @@ router.post("/admin/products/seed", async (req, res) => {
               price = EXCLUDED.price,
               currency = EXCLUDED.currency,
               image_url = EXCLUDED.image_url,
+              tenant_id = EXCLUDED.tenant_id,
+              seller_id = EXCLUDED.seller_id,
               updated_at = NOW()
-          RETURNING id, sku, name, description, category, price, currency, image_url, status, created_at, updated_at
+          RETURNING id, sku, name, description, category, price, currency, image_url, status, tenant_id, seller_id, created_at, updated_at
         `,
         [
           payload.sku,
@@ -355,7 +372,9 @@ router.post("/admin/products/seed", async (req, res) => {
           payload.category,
           payload.price,
           payload.currency,
-          imageUrl
+          imageUrl,
+          tenantId,
+          sellerId
         ]
       );
 

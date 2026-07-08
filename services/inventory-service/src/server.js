@@ -6,6 +6,7 @@ import {
   initializeTelemetry,
   requireInternalToken,
   startHttpServer,
+  tenantContextMiddleware,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
@@ -13,6 +14,7 @@ import { config } from "./config.js";
 await initializeTelemetry(config.SERVICE_NAME);
 
 const app = createServiceApp({ serviceName: config.SERVICE_NAME });
+app.use(tenantContextMiddleware);
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
 const router = express.Router();
 const internalMiddleware = requireInternalToken(config.INTERNAL_SERVICE_TOKEN);
@@ -22,7 +24,8 @@ const inventorySeedSchema = z.object({
   productId: z.string().uuid(),
   sku: z.string().min(3),
   availableQuantity: z.coerce.number().int().min(0),
-  reorderThreshold: z.coerce.number().int().min(0).default(5)
+  reorderThreshold: z.coerce.number().int().min(0).default(5),
+  tenantId: z.string().uuid().optional()
 });
 
 const checkSchema = z.object({
@@ -46,13 +49,14 @@ function assertAdminKey(req, res) {
 }
 
 router.get("/:productId", async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
   const result = await pool.query(
     `
-      SELECT product_id, sku, available_quantity, reserved_quantity, reorder_threshold, updated_at
+      SELECT product_id, sku, available_quantity, reserved_quantity, reorder_threshold, tenant_id, updated_at
       FROM inventory
-      WHERE product_id = $1
+      WHERE product_id = $1 AND tenant_id = $2
     `,
-    [req.params.productId]
+    [req.params.productId, tenantId]
   );
 
   if (result.rowCount === 0) {
@@ -70,12 +74,14 @@ router.get("/:productId", async (req, res) => {
       availableQuantity: row.available_quantity,
       reservedQuantity: row.reserved_quantity,
       reorderThreshold: row.reorder_threshold,
+      tenantId: row.tenant_id,
       updatedAt: row.updated_at
     }
   });
 });
 
 router.post("/internal/inventory/check", internalMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
   try {
     const payload = checkSchema.parse(req.body);
     const availability = [];
@@ -83,11 +89,11 @@ router.post("/internal/inventory/check", internalMiddleware, async (req, res) =>
     for (const item of payload.items) {
       const result = await pool.query(
         `
-          SELECT product_id, sku, available_quantity, reserved_quantity
+          SELECT product_id, sku, available_quantity, reserved_quantity, tenant_id
           FROM inventory
-          WHERE product_id = $1
+          WHERE product_id = $1 AND tenant_id = $2
         `,
-        [item.productId]
+        [item.productId, tenantId]
       );
 
       const row = result.rows[0];
@@ -99,7 +105,8 @@ router.post("/internal/inventory/check", internalMiddleware, async (req, res) =>
         availableQuantity: row?.available_quantity || 0,
         reservedQuantity: row?.reserved_quantity || 0,
         isAvailable,
-        sku: row?.sku || null
+        sku: row?.sku || null,
+        tenantId: row?.tenant_id || tenantId
       });
     }
 
@@ -126,22 +133,25 @@ router.post("/admin/inventory/seed", async (req, res) => {
 
     for (const item of items) {
       const payload = inventorySeedSchema.parse(item);
+      const tenantId = req.tenantId || payload.tenantId || "00000000-0000-0000-0000-000000000000";
       const result = await pool.query(
         `
-          INSERT INTO inventory (product_id, sku, available_quantity, reorder_threshold)
-          VALUES ($1, $2, $3, $4)
+          INSERT INTO inventory (product_id, sku, available_quantity, reorder_threshold, tenant_id)
+          VALUES ($1, $2, $3, $4, $5)
           ON CONFLICT (product_id) DO UPDATE
           SET sku = EXCLUDED.sku,
               available_quantity = EXCLUDED.available_quantity,
               reorder_threshold = EXCLUDED.reorder_threshold,
+              tenant_id = EXCLUDED.tenant_id,
               updated_at = NOW()
-          RETURNING product_id, sku, available_quantity, reserved_quantity, reorder_threshold, updated_at
+          RETURNING product_id, sku, available_quantity, reserved_quantity, reorder_threshold, tenant_id, updated_at
         `,
         [
           payload.productId,
           payload.sku,
           payload.availableQuantity,
-          payload.reorderThreshold
+          payload.reorderThreshold,
+          tenantId
         ]
       );
 
@@ -155,6 +165,7 @@ router.post("/admin/inventory/seed", async (req, res) => {
         availableQuantity: row.available_quantity,
         reservedQuantity: row.reserved_quantity,
         reorderThreshold: row.reorder_threshold,
+        tenantId: row.tenant_id,
         updatedAt: row.updated_at
       }))
     });
@@ -169,6 +180,7 @@ app.use("/inventory", router);
 
 async function reserveInventoryForOrder(event) {
   const client = await pool.connect();
+  const tenantId = event.tenantId || "00000000-0000-0000-0000-000000000000";
 
   try {
     await client.query("BEGIN");
@@ -180,11 +192,11 @@ async function reserveInventoryForOrder(event) {
           SET available_quantity = available_quantity - $2,
               reserved_quantity = reserved_quantity + $2,
               updated_at = NOW()
-          WHERE product_id = $1
+          WHERE product_id = $1 AND tenant_id = $3
             AND available_quantity >= $2
           RETURNING product_id
         `,
-        [item.productId, item.quantity]
+        [item.productId, item.quantity, tenantId]
       );
 
       if (updateResult.rowCount === 0) {
@@ -196,6 +208,7 @@ async function reserveInventoryForOrder(event) {
     await rabbitMq.publish("inventory.updated", {
       orderId: event.orderId,
       userId: event.userId,
+      tenantId,
       items: event.items
     });
   } catch (error) {
@@ -203,6 +216,7 @@ async function reserveInventoryForOrder(event) {
     await rabbitMq.publish("inventory.insufficient", {
       orderId: event.orderId,
       userId: event.userId,
+      tenantId,
       error: error.message,
       items: event.items
     });

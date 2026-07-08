@@ -296,6 +296,37 @@ services:
       - IPC_LOCK
     command: ["server", "-dev"]
 
+  tenant-service:
+    build:
+      context: .
+      dockerfile: services/tenant-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4008
+      SERVICE_NAME: tenant-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/tenant_db
+      AUDIT_SERVICE_URL: http://audit-service:4009
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4008:4008"
+
+  audit-service:
+    build:
+      context: .
+      dockerfile: services/audit-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4009
+      SERVICE_NAME: audit-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/audit_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4009:4009"
+
   frontend:
     build:
       context: .

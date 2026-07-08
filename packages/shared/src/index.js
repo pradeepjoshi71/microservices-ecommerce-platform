@@ -10,3 +10,4 @@ export * from "./redis.js";
 export * from "./retry.js";
 export * from "./server.js";
 export * from "./telemetry.js";
+export * from "./tenant.js";

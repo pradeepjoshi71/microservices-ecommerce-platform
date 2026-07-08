@@ -30,7 +30,7 @@ try {
     }
     dir = path.dirname(dir);
   }
-} catch (e) {
+} catch (_e) {
   // Ignore
 }
 
@@ -52,13 +52,17 @@ try {
       dbName = process.env.ORDER_DB_NAME || "order_db";
     } else if (serviceDirName === "inventory-service") {
       dbName = process.env.INVENTORY_DB_NAME || "inventory_db";
+    } else if (serviceDirName === "tenant-service") {
+      dbName = process.env.TENANT_DB_NAME || "tenant_db";
+    } else if (serviceDirName === "audit-service") {
+      dbName = process.env.AUDIT_DB_NAME || "audit_db";
     }
     
     if (dbName) {
       process.env.DATABASE_URL = `postgres://${dbUser}:${dbPass}@${dbHost}:${dbPort}/${dbName}`;
     }
   }
-} catch (e) {
+} catch (_e) {
   // Ignore
 }
 

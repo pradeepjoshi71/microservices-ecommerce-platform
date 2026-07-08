@@ -8,6 +8,7 @@ import {
   createServiceClient,
   initializeTelemetry,
   startHttpServer,
+  tenantContextMiddleware,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
@@ -15,6 +16,7 @@ import { config } from "./config.js";
 await initializeTelemetry(config.SERVICE_NAME);
 
 const app = createServiceApp({ serviceName: config.SERVICE_NAME });
+app.use(tenantContextMiddleware);
 const router = express.Router();
 const authMiddleware = authenticateRequest(config.JWT_SECRET);
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
@@ -37,6 +39,7 @@ function mapOrderRows(orderRows, itemRows) {
     paymentReference: order.payment_reference,
     totalAmount: Number(order.total_amount),
     currency: order.currency,
+    tenantId: order.tenant_id,
     createdAt: order.created_at,
     items: itemRows
       .filter((item) => item.order_id === order.id)
@@ -52,15 +55,16 @@ function mapOrderRows(orderRows, itemRows) {
 }
 
 router.get("/", authMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || req.user?.tenant_id || "00000000-0000-0000-0000-000000000000";
   try {
     const orderRows = await pool.query(
       `
-        SELECT id, user_id, status, payment_status, payment_reference, total_amount, currency, created_at
+        SELECT id, user_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
         FROM orders
-        WHERE user_id = $1
+        WHERE user_id = $1 AND tenant_id = $2
         ORDER BY created_at DESC
       `,
-      [req.user.sub]
+      [req.user.sub, tenantId]
     );
 
     const orderIds = orderRows.rows.map((row) => row.id);
@@ -87,14 +91,15 @@ router.get("/", authMiddleware, async (req, res) => {
 });
 
 router.get("/:orderId", authMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || req.user?.tenant_id || "00000000-0000-0000-0000-000000000000";
   try {
     const orderRows = await pool.query(
       `
-        SELECT id, user_id, status, payment_status, payment_reference, total_amount, currency, created_at
+        SELECT id, user_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
         FROM orders
-        WHERE id = $1 AND user_id = $2
+        WHERE id = $1 AND user_id = $2 AND tenant_id = $3
       `,
-      [req.params.orderId, req.user.sub]
+      [req.params.orderId, req.user.sub, tenantId]
     );
 
     if (orderRows.rowCount === 0) {
@@ -125,11 +130,13 @@ router.get("/:orderId", authMiddleware, async (req, res) => {
 
 router.post("/", authMiddleware, async (req, res) => {
   const client = await pool.connect();
+  const tenantId = req.tenantId || req.user?.tenant_id || "00000000-0000-0000-0000-000000000000";
 
   try {
     const payload = createOrderSchema.parse(req.body);
     const internalHeaders = {
-      "x-internal-token": config.INTERNAL_SERVICE_TOKEN
+      "x-internal-token": config.INTERNAL_SERVICE_TOKEN,
+      "x-tenant-id": tenantId
     };
     const cartResponse = await cartClient.get(`/cart/internal/${req.user.sub}`, {
       headers: internalHeaders
@@ -192,8 +199,8 @@ router.post("/", authMiddleware, async (req, res) => {
     await client.query("BEGIN");
     await client.query(
       `
-        INSERT INTO orders (id, user_id, status, payment_status, payment_reference, total_amount, currency)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO orders (id, user_id, status, payment_status, payment_reference, total_amount, currency, tenant_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       `,
       [
         orderId,
@@ -202,7 +209,8 @@ router.post("/", authMiddleware, async (req, res) => {
         payment.status,
         payment.paymentId,
         cart.totalAmount,
-        cart.currency
+        cart.currency,
+        tenantId
       ]
     );
 
@@ -231,6 +239,7 @@ router.post("/", authMiddleware, async (req, res) => {
         userId: req.user.sub,
         totalAmount: cart.totalAmount,
         currency: cart.currency,
+        tenantId,
         items: cart.items.map((item) => ({
           productId: item.productId,
           sku: item.sku,
@@ -248,6 +257,8 @@ router.post("/", authMiddleware, async (req, res) => {
         orderId,
         userId: req.user.sub,
         totalAmount: cart.totalAmount,
+        currency: cart.currency,
+        tenantId,
         reason: payment.reason
       });
     }
@@ -261,6 +272,7 @@ router.post("/", authMiddleware, async (req, res) => {
         paymentReference: payment.paymentId,
         totalAmount: cart.totalAmount,
         currency: cart.currency,
+        tenantId,
         items: cart.items,
         createdAt: new Date().toISOString()
       }

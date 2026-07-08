@@ -59,8 +59,8 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: platform-secrets
-                  key: INVENTORY_DATABASE_URL
+                  name: inventory-service-secrets
+                  key: DATABASE_URL
             - name: RABBITMQ_URL
               valueFrom:
                 secretKeyRef:

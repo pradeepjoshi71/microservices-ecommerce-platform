@@ -2,3 +2,5 @@ CREATE DATABASE auth_db;
 CREATE DATABASE catalog_db;
 CREATE DATABASE order_db;
 CREATE DATABASE inventory_db;
+CREATE DATABASE tenant_db;
+CREATE DATABASE audit_db;

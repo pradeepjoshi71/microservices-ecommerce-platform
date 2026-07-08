@@ -27,6 +27,18 @@ const services = [
     connectionString:
       process.env.INVENTORY_DATABASE_URL ||
       "postgres://postgres:postgres@localhost:5432/inventory_db"
+  },
+  {
+    migrations: "services/tenant-service/src/db/migrations",
+    connectionString:
+      process.env.TENANT_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/tenant_db"
+  },
+  {
+    migrations: "services/audit-service/src/db/migrations",
+    connectionString:
+      process.env.AUDIT_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/audit_db"
   }
 ];
 

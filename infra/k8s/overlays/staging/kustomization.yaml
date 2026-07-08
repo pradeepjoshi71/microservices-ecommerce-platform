@@ -5,11 +5,12 @@ resources:
   - ../../base
   - ../../base/eso
   - vault-resources.yaml
+  - eso/secretstores.yaml
+  - eso/externalsecrets.yaml
 
 patches:
   - path: patches.yaml
   - path: vault-patch.yaml
-  - path: eso-patch.yaml
 
 configMapGenerator:
   - name: vault-config

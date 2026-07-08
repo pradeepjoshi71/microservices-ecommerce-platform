@@ -1,13 +1,14 @@
 import bcrypt from "bcryptjs";
 import express from "express";
 import {
-  authenticateRequest,
   createPgPool,
   createRabbitMqClient,
   createRedisConnection,
   createServiceApp,
+  createServiceClient,
   initializeTelemetry,
   startHttpServer,
+  tenantContextMiddleware,
   withRequestContext,
   z
 } from "@msep/shared";
@@ -19,13 +20,37 @@ import { verifyJwt, initTokenService, revokeToken, isTokenRevoked } from "./serv
 await initializeTelemetry(config.SERVICE_NAME);
 
 const app = createServiceApp({ serviceName: config.SERVICE_NAME });
+app.use(tenantContextMiddleware);
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
 const router = express.Router();
+
+const auditClient = createServiceClient({ baseURL: process.env.AUDIT_SERVICE_URL || "http://localhost:4009" });
+
+async function emitAuditEvent({ tenantId, eventType, action, actorId, actorEmail, status, payload }) {
+  try {
+    await auditClient.post("/audit/events", {
+      tenantId,
+      eventType,
+      action,
+      actorId,
+      actorEmail,
+      status,
+      payload
+    });
+  } catch (error) {
+    app.locals.logger.error({
+      event: "audit.emission.failed",
+      eventType,
+      message: error.message
+    });
+  }
+}
 
 const tokenPayloadSchema = z.object({
   sub: z.string(),
   email: z.string().email(),
   role: z.string(),
+  tenant_id: z.string().optional(),
   jti: z.string().optional(),
   exp: z.number().optional()
 });
@@ -58,7 +83,8 @@ let redis;
 const signupSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8),
-  fullName: z.string().min(2)
+  fullName: z.string().min(2),
+  tenantId: z.string().uuid().optional()
 });
 
 const loginSchema = z.object({
@@ -71,14 +97,15 @@ router.post("/signup", async (req, res) => {
 
   try {
     const payload = signupSchema.parse(req.body);
+    const tenantId = req.tenantId || payload.tenantId || "00000000-0000-0000-0000-000000000000";
     const passwordHash = await bcrypt.hash(payload.password, 10);
     const result = await pool.query(
       `
-        INSERT INTO users (email, password_hash, full_name)
-        VALUES ($1, $2, $3)
-        RETURNING id, email, full_name, role, created_at
+        INSERT INTO users (email, password_hash, full_name, tenant_id)
+        VALUES ($1, $2, $3, $4)
+        RETURNING id, email, full_name, role, tenant_id, created_at
       `,
-      [payload.email.toLowerCase(), passwordHash, payload.fullName]
+      [payload.email.toLowerCase(), passwordHash, payload.fullName, tenantId]
     );
 
     const user = result.rows[0];
@@ -87,6 +114,7 @@ router.post("/signup", async (req, res) => {
         sub: user.id,
         email: user.email,
         role: user.role,
+        tenant_id: user.tenant_id,
         iss: config.JWT_ISSUER
       },
       config.JWT_SECRET
@@ -95,7 +123,18 @@ router.post("/signup", async (req, res) => {
     await rabbitMq.publish("user.created", {
       userId: user.id,
       email: user.email,
-      fullName: user.full_name
+      fullName: user.full_name,
+      tenantId: user.tenant_id
+    });
+
+    await emitAuditEvent({
+      tenantId: user.tenant_id,
+      eventType: "user.signup",
+      action: "signup",
+      actorId: user.id,
+      actorEmail: user.email,
+      status: "success",
+      payload: { email: user.email, fullName: user.full_name }
     });
 
     res.status(201).json({
@@ -104,6 +143,7 @@ router.post("/signup", async (req, res) => {
         email: user.email,
         fullName: user.full_name,
         role: user.role,
+        tenantId: user.tenant_id,
         createdAt: user.created_at
       },
       token
@@ -135,15 +175,16 @@ router.post("/signup", async (req, res) => {
 });
 
 router.post("/login", async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
   try {
     const payload = loginSchema.parse(req.body);
     const result = await pool.query(
       `
-        SELECT id, email, full_name, role, password_hash
+        SELECT id, email, full_name, role, password_hash, tenant_id
         FROM users
-        WHERE email = $1
+        WHERE email = $1 AND tenant_id = $2
       `,
-      [payload.email.toLowerCase()]
+      [payload.email.toLowerCase(), tenantId]
     );
 
     const user = result.rows[0];
@@ -169,17 +210,28 @@ router.post("/login", async (req, res) => {
         sub: user.id,
         email: user.email,
         role: user.role,
+        tenant_id: user.tenant_id,
         iss: config.JWT_ISSUER
       },
       config.JWT_SECRET
     );
+
+    await emitAuditEvent({
+      tenantId: user.tenant_id,
+      eventType: "user.login",
+      action: "login",
+      actorId: user.id,
+      actorEmail: user.email,
+      status: "success"
+    });
 
     res.json({
       user: {
         id: user.id,
         email: user.email,
         fullName: user.full_name,
-        role: user.role
+        role: user.role,
+        tenantId: user.tenant_id
       },
       token
     });
@@ -198,14 +250,15 @@ router.post("/login", async (req, res) => {
 });
 
 router.get("/me", authMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || req.user.tenant_id || "00000000-0000-0000-0000-000000000000";
   try {
     const result = await pool.query(
       `
-        SELECT id, email, full_name, role, created_at
+        SELECT id, email, full_name, role, tenant_id, created_at
         FROM users
-        WHERE id = $1
+        WHERE id = $1 AND tenant_id = $2
       `,
-      [req.user.sub]
+      [req.user.sub, tenantId]
     );
 
     if (result.rowCount === 0) {
@@ -222,6 +275,7 @@ router.get("/me", authMiddleware, async (req, res) => {
         email: user.email,
         fullName: user.full_name,
         role: user.role,
+        tenantId: user.tenant_id,
         createdAt: user.created_at
       }
     });
@@ -234,9 +288,27 @@ router.get("/me", authMiddleware, async (req, res) => {
 
 router.post("/logout", authMiddleware, async (req, res, next) => {
   try {
+    const tenantId = req.user.tenant_id || req.tenantId || "00000000-0000-0000-0000-000000000000";
     if (req.user.jti && req.user.exp) {
       await revokeToken(req.user.jti, new Date(req.user.exp * 1000));
+      await emitAuditEvent({
+        tenantId,
+        eventType: "token.revoked",
+        action: "revoke",
+        actorId: req.user.sub,
+        actorEmail: req.user.email,
+        status: "success",
+        payload: { jti: req.user.jti }
+      });
     }
+    await emitAuditEvent({
+      tenantId,
+      eventType: "user.logout",
+      action: "logout",
+      actorId: req.user.sub,
+      actorEmail: req.user.email,
+      status: "success"
+    });
     res.status(200).json({ message: "Logged out successfully" });
   } catch (error) {
     next(error);

@@ -4,7 +4,8 @@ import { z } from "zod";
 const tokenPayloadSchema = z.object({
   sub: z.string(),
   email: z.string().email(),
-  role: z.string()
+  role: z.string(),
+  tenant_id: z.string().optional()
 });
 
 export function issueJwt(payload, secret, expiresIn = "8h") {

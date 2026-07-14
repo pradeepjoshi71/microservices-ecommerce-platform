@@ -1,0 +1,143 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loyalty-service
+  labels:
+    app.kubernetes.io/name: loyalty-service
+    app.kubernetes.io/part-of: microservices-ecommerce-platform
+  annotations:
+    platform.microservices-ecommerce.io/owner: platform-engineering
+    platform.microservices-ecommerce.io/compliance-tier: baseline
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loyalty-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: loyalty-service
+        app.kubernetes.io/part-of: microservices-ecommerce-platform
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4020"
+        prometheus.io/path: "/metrics"
+        platform.microservices-ecommerce.io/owner: platform-engineering
+        platform.microservices-ecommerce.io/compliance-tier: baseline
+    spec:
+      serviceAccountName: loyalty-service
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: loyalty-service
+      containers:
+        - name: loyalty-service
+          image: ghcr.io/portfolio-dev/microservices-ecommerce-platform/loyalty-service:v0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 4020
+              name: http
+          env:
+            - name: PORT
+              value: "4020"
+            - name: SERVICE_NAME
+              value: loyalty-service
+            - name: NODE_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: NODE_ENV
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: loyalty-service-secrets
+                  key: DATABASE_URL
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: JWT_SECRET
+            - name: PRODUCT_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: PRODUCT_ADMIN_KEY
+            - name: RABBITMQ_URL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: RABBITMQ_URL
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 4020
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 4020
+            initialDelaySeconds: 25
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: loyalty-service
+spec:
+  selector:
+    app.kubernetes.io/name: loyalty-service
+  ports:
+    - name: http
+      port: 4020
+      targetPort: 4020
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: loyalty-service
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: loyalty-service
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: loyalty-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: loyalty-service

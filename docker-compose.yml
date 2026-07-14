@@ -235,6 +235,17 @@ services:
       CART_SERVICE_URL: http://cart-service:4003
       ORDER_SERVICE_URL: http://order-service:4004
       INVENTORY_SERVICE_URL: http://inventory-service:4005
+      USER_SERVICE_URL: http://user-service:4010
+      CATEGORY_SERVICE_URL: http://category-service:4011
+      SELLER_SERVICE_URL: http://seller-service:4012
+      PRICING_SERVICE_URL: http://pricing-service:4013
+      TAX_SERVICE_URL: http://tax-service:4014
+      COUPON_SERVICE_URL: http://coupon-service:4015
+      WALLET_SERVICE_URL: http://wallet-service:4016
+      COMMISSION_SERVICE_URL: http://commission-service:4017
+      WISHLIST_SERVICE_URL: http://wishlist-service:4018
+      REVIEW_SERVICE_URL: http://review-service:4019
+      LOYALTY_SERVICE_URL: http://loyalty-service:4020
     depends_on:
       auth-service:
         condition: service_started
@@ -244,8 +255,82 @@ services:
         condition: service_started
       order-service:
         condition: service_started
+      user-service:
+        condition: service_started
+      category-service:
+        condition: service_started
+      seller-service:
+        condition: service_started
+      pricing-service:
+        condition: service_started
+      tax-service:
+        condition: service_started
+      coupon-service:
+        condition: service_started
+      wallet-service:
+        condition: service_started
+      commission-service:
+        condition: service_started
+      wishlist-service:
+        condition: service_started
+      review-service:
+        condition: service_started
+      loyalty-service:
+        condition: service_started
     ports:
       - "8080:8080"
+
+  user-service:
+    build:
+      context: .
+      dockerfile: services/user-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4010
+      SERVICE_NAME: user-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/user_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "4010:4010"
+
+  category-service:
+    build:
+      context: .
+      dockerfile: services/category-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4011
+      SERVICE_NAME: category-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/category_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4011:4011"
+
+  seller-service:
+    build:
+      context: .
+      dockerfile: services/seller-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4012
+      SERVICE_NAME: seller-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/seller_db
+      AUDIT_SERVICE_URL: http://audit-service:4009
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      audit-service:
+        condition: service_started
+    ports:
+      - "4012:4012"
 
   kong-gateway:
     image: kong:3.7
@@ -326,6 +411,149 @@ services:
         condition: service_healthy
     ports:
       - "4009:4009"
+
+  event-store-service:
+    build:
+      context: .
+      dockerfile: services/event-store-service/Dockerfile
+    environment:
+      <<: *common-env
+      SERVICE_NAME: event-store-service
+      DATABASE_URL_WALLET: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/wallet_db
+      DATABASE_URL_ORDER: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/order_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  pricing-service:
+    build:
+      context: .
+      dockerfile: services/pricing-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4013
+      SERVICE_NAME: pricing-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/pricing_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4013:4013"
+
+  tax-service:
+    build:
+      context: .
+      dockerfile: services/tax-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4014
+      SERVICE_NAME: tax-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/tax_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4014:4014"
+
+  coupon-service:
+    build:
+      context: .
+      dockerfile: services/coupon-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4015
+      SERVICE_NAME: coupon-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/coupon_db
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "4015:4015"
+
+  wallet-service:
+    build:
+      context: .
+      dockerfile: services/wallet-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4016
+      SERVICE_NAME: wallet-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/wallet_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4016:4016"
+
+  commission-service:
+    build:
+      context: .
+      dockerfile: services/commission-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4017
+      SERVICE_NAME: commission-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/commission_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4017:4017"
+
+  wishlist-service:
+    build:
+      context: .
+      dockerfile: services/wishlist-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4018
+      SERVICE_NAME: wishlist-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/wishlist_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4018:4018"
+
+  review-service:
+    build:
+      context: .
+      dockerfile: services/review-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4019
+      SERVICE_NAME: review-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/review_db
+      ORDER_SERVICE_URL: http://order-service:4004
+    depends_on:
+      postgres:
+        condition: service_healthy
+      order-service:
+        condition: service_started
+    ports:
+      - "4019:4019"
+
+  loyalty-service:
+    build:
+      context: .
+      dockerfile: services/loyalty-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4020
+      SERVICE_NAME: loyalty-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/loyalty_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "4020:4020"
 
   frontend:
     build:

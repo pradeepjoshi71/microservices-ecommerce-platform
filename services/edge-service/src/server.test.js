@@ -241,3 +241,59 @@ test("Edge Service JWT Authentication & Revocation Middleware", async (t) => {
     assert.equal(getResponse().error.message, "Invalid or expired token");
   });
 });
+
+// ─── Rate-Limit Key Logic Tests ──────────────────────────────────────────────
+
+/**
+ * Extract the rate-limit key computation logic for unit testing without
+ * needing a running Express server or Redis instance.
+ */
+function computeRateLimitKey(req, minute = "2026-01-01T00:00") {
+  const tenantId = req.headers?.["x-tenant-id"] || null;
+  const sellerId = req.headers?.["x-seller-id"] || null;
+  const scopeKey = tenantId
+    ? `${tenantId}:${sellerId || "none"}`
+    : req.ip;
+  return `rate-limit:${scopeKey}:${minute}`;
+}
+
+test("Rate-Limit Key — tenant + seller produces scoped key", () => {
+  const req = { ip: "1.2.3.4", headers: { "x-tenant-id": "tenant-abc", "x-seller-id": "seller-xyz" } };
+  const key = computeRateLimitKey(req, "2026-01-01T12:34");
+  assert.equal(key, "rate-limit:tenant-abc:seller-xyz:2026-01-01T12:34");
+});
+
+test("Rate-Limit Key — tenant without seller appends 'none' for seller slot", () => {
+  const req = { ip: "1.2.3.4", headers: { "x-tenant-id": "tenant-abc" } };
+  const key = computeRateLimitKey(req, "2026-01-01T12:34");
+  assert.equal(key, "rate-limit:tenant-abc:none:2026-01-01T12:34");
+});
+
+test("Rate-Limit Key — no tenant context falls back to IP", () => {
+  const req = { ip: "10.0.0.1", headers: {} };
+  const key = computeRateLimitKey(req, "2026-01-01T12:34");
+  assert.equal(key, "rate-limit:10.0.0.1:2026-01-01T12:34");
+});
+
+test("Rate-Limit Key — different tenants produce distinct keys (no cross-tenant sharing)", () => {
+  const req1 = { ip: "1.2.3.4", headers: { "x-tenant-id": "tenant-A", "x-seller-id": "seller-X" } };
+  const req2 = { ip: "1.2.3.4", headers: { "x-tenant-id": "tenant-B", "x-seller-id": "seller-X" } };
+  const key1 = computeRateLimitKey(req1, "2026-01-01T12:34");
+  const key2 = computeRateLimitKey(req2, "2026-01-01T12:34");
+  assert.notEqual(key1, key2, "Same IP + seller but different tenants must produce different keys");
+});
+
+test("Rate-Limit Key — different sellers within same tenant produce distinct keys", () => {
+  const req1 = { ip: "1.2.3.4", headers: { "x-tenant-id": "tenant-A", "x-seller-id": "seller-1" } };
+  const req2 = { ip: "1.2.3.4", headers: { "x-tenant-id": "tenant-A", "x-seller-id": "seller-2" } };
+  const key1 = computeRateLimitKey(req1, "2026-01-01T12:34");
+  const key2 = computeRateLimitKey(req2, "2026-01-01T12:34");
+  assert.notEqual(key1, key2, "Different sellers within same tenant must have independent rate limits");
+});
+
+test("Rate-Limit Key — same tenant + seller in same minute share one key (counter increments on same key)", () => {
+  const req = { ip: "1.2.3.4", headers: { "x-tenant-id": "tenant-A", "x-seller-id": "seller-1" } };
+  const key1 = computeRateLimitKey(req, "2026-01-01T12:34");
+  const key2 = computeRateLimitKey(req, "2026-01-01T12:34");
+  assert.equal(key1, key2, "Identical requests within same minute must share the same key");
+});

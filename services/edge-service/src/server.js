@@ -18,7 +18,17 @@ async function rateLimit(req, res, next) {
     return;
   }
 
-  const key = `rate-limit:${req.ip}:${new Date().toISOString().slice(0, 16)}`;
+  // Key by tenant + seller context when available; fall back to IP for unauthenticated traffic.
+  // This ensures rate limits are enforced per seller (or per tenant when seller is absent),
+  // not shared across all sellers on the same IP.
+  const tenantId = req.headers["x-tenant-id"] || null;
+  const sellerId = req.headers["x-seller-id"] || null;
+  const scopeKey = tenantId
+    ? `${tenantId}:${sellerId || "none"}`
+    : req.ip;
+  const minute = new Date().toISOString().slice(0, 16);
+  const key = `rate-limit:${scopeKey}:${minute}`;
+
   const current = await redis.incr(key);
 
   if (current === 1) {
@@ -60,7 +70,18 @@ app.get("/", (_req, res) => {
       cart: "/api/cart",
       orders: "/api/orders",
       inventory: "/api/inventory",
-      notifications: "/api/notifications"
+      notifications: "/api/notifications",
+      users: "/api/users",
+      categories: "/api/categories",
+      sellers: "/api/sellers",
+      pricing: "/api/pricing",
+      tax: "/api/tax",
+      coupons: "/api/coupons",
+      wallets: "/api/wallets",
+      commissions: "/api/commissions",
+      wishlists: "/api/wishlists",
+      reviews: "/api/reviews",
+      loyalty: "/api/loyalty"
     }
   });
 });
@@ -73,6 +94,17 @@ proxyRoute("/api/cart", config.CART_SERVICE_URL, "/cart");
 proxyRoute("/api/orders", config.ORDER_SERVICE_URL, "/orders");
 proxyRoute("/api/inventory", config.INVENTORY_SERVICE_URL, "/inventory");
 proxyRoute("/api/notifications", config.NOTIFICATION_SERVICE_URL, "/notifications");
+proxyRoute("/api/users", config.USER_SERVICE_URL, "/users");
+proxyRoute("/api/categories", config.CATEGORY_SERVICE_URL, "/categories");
+proxyRoute("/api/sellers", config.SELLER_SERVICE_URL, "/sellers");
+proxyRoute("/api/pricing", config.PRICING_SERVICE_URL, "/pricing");
+proxyRoute("/api/tax", config.TAX_SERVICE_URL, "/tax");
+proxyRoute("/api/coupons", config.COUPON_SERVICE_URL, "/coupons");
+proxyRoute("/api/wallets", config.WALLET_SERVICE_URL, "/wallets");
+proxyRoute("/api/commissions", config.COMMISSION_SERVICE_URL, "/commissions");
+proxyRoute("/api/wishlists", config.WISHLIST_SERVICE_URL, "/wishlists");
+proxyRoute("/api/reviews", config.REVIEW_SERVICE_URL, "/reviews");
+proxyRoute("/api/loyalty", config.LOYALTY_SERVICE_URL, "/loyalty");
 proxyRoute("/api/admin/products", config.PRODUCT_SERVICE_URL, "/products/admin/products");
 proxyRoute("/api/admin/inventory", config.INVENTORY_SERVICE_URL, "/inventory/admin/inventory");
 

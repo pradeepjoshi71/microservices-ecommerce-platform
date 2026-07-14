@@ -6,6 +6,8 @@ import {
   createRabbitMqClient,
   createServiceApp,
   createServiceClient,
+  createOutboxWriter,
+  requireInternalToken,
   initializeTelemetry,
   startHttpServer,
   tenantContextMiddleware,
@@ -20,6 +22,7 @@ app.use(tenantContextMiddleware);
 const router = express.Router();
 const authMiddleware = authenticateRequest(config.JWT_SECRET);
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
+const outboxWriter = createOutboxWriter(pool, "order");
 const cartClient = createServiceClient({ baseURL: config.CART_SERVICE_URL });
 const paymentClient = createServiceClient({ baseURL: config.PAYMENT_SERVICE_URL });
 const inventoryClient = createServiceClient({ baseURL: config.INVENTORY_SERVICE_URL });
@@ -34,6 +37,7 @@ function mapOrderRows(orderRows, itemRows) {
   return orderRows.map((order) => ({
     id: order.id,
     userId: order.user_id,
+    sellerId: order.seller_id || null,
     status: order.status,
     paymentStatus: order.payment_status,
     paymentReference: order.payment_reference,
@@ -59,7 +63,7 @@ router.get("/", authMiddleware, async (req, res) => {
   try {
     const orderRows = await pool.query(
       `
-        SELECT id, user_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
+        SELECT id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
         FROM orders
         WHERE user_id = $1 AND tenant_id = $2
         ORDER BY created_at DESC
@@ -90,12 +94,52 @@ router.get("/", authMiddleware, async (req, res) => {
   }
 });
 
+/**
+ * GET /orders/seller
+ * Seller-scoped view: returns orders that were placed containing this seller's products.
+ * Requires x-seller-id header. Tenant-scoped.
+ */
+router.get("/seller", authMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || req.user?.tenant_id || "00000000-0000-0000-0000-000000000000";
+  const sellerId = req.headers["x-seller-id"];
+
+  if (!sellerId) {
+    res.status(400).json({ error: { message: "x-seller-id header is required" } });
+    return;
+  }
+
+  try {
+    const orderRows = await pool.query(
+      `
+        SELECT id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
+        FROM orders
+        WHERE seller_id = $1 AND tenant_id = $2
+        ORDER BY created_at DESC
+      `,
+      [sellerId, tenantId]
+    );
+
+    const orderIds = orderRows.rows.map((row) => row.id);
+    const itemRows =
+      orderIds.length > 0
+        ? await pool.query(
+            `SELECT id, order_id, product_id, sku, name, unit_price, quantity FROM order_items WHERE order_id = ANY($1::uuid[])`,
+            [orderIds]
+          )
+        : { rows: [] };
+
+    res.json({ orders: mapOrderRows(orderRows.rows, itemRows.rows) });
+  } catch (_error) {
+    res.status(500).json({ error: { message: "Unable to fetch seller orders" } });
+  }
+});
+
 router.get("/:orderId", authMiddleware, async (req, res) => {
   const tenantId = req.tenantId || req.user?.tenant_id || "00000000-0000-0000-0000-000000000000";
   try {
     const orderRows = await pool.query(
       `
-        SELECT id, user_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
+        SELECT id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
         FROM orders
         WHERE id = $1 AND user_id = $2 AND tenant_id = $3
       `,
@@ -170,6 +214,8 @@ router.post("/", authMiddleware, async (req, res) => {
     }
 
     const orderId = randomUUID();
+    // Propagate seller_id: if caller provides x-seller-id, associate this order with that seller
+    const sellerId = req.headers["x-seller-id"] || null;
     let payment;
 
     try {
@@ -199,12 +245,13 @@ router.post("/", authMiddleware, async (req, res) => {
     await client.query("BEGIN");
     await client.query(
       `
-        INSERT INTO orders (id, user_id, status, payment_status, payment_reference, total_amount, currency, tenant_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        INSERT INTO orders (id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       `,
       [
         orderId,
         req.user.sub,
+        sellerId,
         orderStatus,
         payment.status,
         payment.paymentId,
@@ -229,6 +276,28 @@ router.post("/", authMiddleware, async (req, res) => {
           item.quantity
         ]
       );
+    }
+
+    if (payment.status === "approved") {
+      await outboxWriter.write(client, {
+        aggregateId: orderId,
+        eventType: "order.paid",
+        payload: {
+          orderId,
+          userId: req.user.sub,
+          totalAmount: cart.totalAmount,
+          currency: cart.currency,
+          tenantId,
+          items: cart.items.map((item) => ({
+            productId: item.productId,
+            sku: item.sku,
+            name: item.name,
+            unitPrice: item.unitPrice,
+            quantity: item.quantity
+          }))
+        },
+        tenantId
+      });
     }
 
     await client.query("COMMIT");
@@ -267,6 +336,7 @@ router.post("/", authMiddleware, async (req, res) => {
       order: {
         id: orderId,
         userId: req.user.sub,
+        sellerId,
         status: orderStatus,
         paymentStatus: payment.status,
         paymentReference: payment.paymentId,
@@ -292,6 +362,41 @@ router.post("/", authMiddleware, async (req, res) => {
     });
   } finally {
     client.release();
+  }
+});
+
+/**
+ * GET /orders/internal/verified-purchase
+ * Internal service endpoint to check if a user has a paid (confirmed) order containing the product.
+ * Query: userId, productId
+ * Gated by internal service token.
+ */
+router.get("/internal/verified-purchase", requireInternalToken(config.INTERNAL_SERVICE_TOKEN), async (req, res) => {
+  const { userId, productId } = req.query;
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+
+  if (!userId || !productId) {
+    res.status(400).json({ error: { message: "userId and productId are required in query" } });
+    return;
+  }
+
+  try {
+    const result = await pool.query(
+      `
+        SELECT 1 FROM orders o
+        JOIN order_items oi ON o.id = oi.order_id
+        WHERE o.user_id = $1
+          AND o.tenant_id = $2
+          AND o.status = 'confirmed'
+          AND oi.product_id = $3
+        LIMIT 1
+      `,
+      [userId, tenantId, productId]
+    );
+
+    res.json({ verified: result.rowCount > 0 });
+  } catch (error) {
+    res.status(500).json({ error: { message: error.message } });
   }
 });
 

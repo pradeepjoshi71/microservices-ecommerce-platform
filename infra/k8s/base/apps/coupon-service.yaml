@@ -1,0 +1,143 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coupon-service
+  labels:
+    app.kubernetes.io/name: coupon-service
+    app.kubernetes.io/part-of: microservices-ecommerce-platform
+  annotations:
+    platform.microservices-ecommerce.io/owner: platform-engineering
+    platform.microservices-ecommerce.io/compliance-tier: baseline
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: coupon-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: coupon-service
+        app.kubernetes.io/part-of: microservices-ecommerce-platform
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4015"
+        prometheus.io/path: "/metrics"
+        platform.microservices-ecommerce.io/owner: platform-engineering
+        platform.microservices-ecommerce.io/compliance-tier: baseline
+    spec:
+      serviceAccountName: coupon-service
+      automountServiceAccountToken: false
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: coupon-service
+      containers:
+        - name: coupon-service
+          image: ghcr.io/portfolio-dev/microservices-ecommerce-platform/coupon-service:v0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 4015
+              name: http
+          env:
+            - name: PORT
+              value: "4015"
+            - name: SERVICE_NAME
+              value: coupon-service
+            - name: NODE_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: platform-config
+                  key: NODE_ENV
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: coupon-service-secrets
+                  key: DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: REDIS_URL
+            - name: PRODUCT_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: PRODUCT_ADMIN_KEY
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: platform-secrets
+                  key: JWT_SECRET
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 4015
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 4015
+            initialDelaySeconds: 25
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: coupon-service
+spec:
+  selector:
+    app.kubernetes.io/name: coupon-service
+  ports:
+    - name: http
+      port: 4015
+      targetPort: 4015
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: coupon-service
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: coupon-service
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: coupon-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: coupon-service

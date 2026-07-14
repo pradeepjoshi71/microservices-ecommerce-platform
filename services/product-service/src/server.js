@@ -82,6 +82,23 @@ function assertAdminKey(req, res) {
   return true;
 }
 
+/**
+ * If the request carries an x-seller-id header, enforce that the product's
+ * seller_id matches. Returns false (and sends 403) on mismatch.
+ * Returns true when the check passes or is not applicable.
+ */
+function assertSellerOwnership(req, res, productSellerId) {
+  const requestSellerId = req.headers["x-seller-id"];
+  if (!requestSellerId) return true; // No seller context — admin path, skip check
+  if (productSellerId && productSellerId !== requestSellerId) {
+    res.status(403).json({
+      error: { message: "Seller can only manage their own products" }
+    });
+    return false;
+  }
+  return true;
+}
+
 async function invalidateCache() {
   const keys = await redis.keys("products:*");
   if (keys.length > 0) {
@@ -271,7 +288,12 @@ router.post("/admin/products", async (req, res) => {
   try {
     const payload = productSchema.parse(req.body);
     const tenantId = req.tenantId || payload.tenantId || "00000000-0000-0000-0000-000000000000";
-    const sellerId = payload.sellerId || req.headers["x-seller-id"] || null;
+    // Resolve seller_id: header takes precedence over body, allows admin to assign any seller
+    const sellerId = req.headers["x-seller-id"] || payload.sellerId || null;
+
+    // Authz: seller can only create products under their own seller_id
+    if (!assertSellerOwnership(req, res, sellerId)) return;
+
     const imageUrl = resolveImageUrl(payload);
 
     if (!imageUrl) {
@@ -347,7 +369,10 @@ router.post("/admin/products/seed", async (req, res) => {
     for (const item of products) {
       const payload = productSchema.parse(item);
       const tenantId = req.tenantId || payload.tenantId || "00000000-0000-0000-0000-000000000000";
-      const sellerId = payload.sellerId || req.headers["x-seller-id"] || null;
+      const sellerId = req.headers["x-seller-id"] || payload.sellerId || null;
+
+      // Authz: seller can only seed products under their own seller_id
+      if (!assertSellerOwnership(req, res, sellerId)) return;
       const imageUrl = resolveImageUrl(payload);
       const result = await pool.query(
         `

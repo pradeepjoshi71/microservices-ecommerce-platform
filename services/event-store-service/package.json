@@ -1,0 +1,13 @@
+{
+  "name": "@msep/event-store-service",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node src/relay.js",
+    "dev": "node --watch src/relay.js",
+    "test": "node --test src/relay.test.js"
+  },
+  "dependencies": {
+    "@msep/shared": "1.0.0"
+  }
+}

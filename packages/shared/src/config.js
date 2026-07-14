@@ -56,6 +56,28 @@ try {
       dbName = process.env.TENANT_DB_NAME || "tenant_db";
     } else if (serviceDirName === "audit-service") {
       dbName = process.env.AUDIT_DB_NAME || "audit_db";
+    } else if (serviceDirName === "user-service") {
+      dbName = process.env.USER_DB_NAME || "user_db";
+    } else if (serviceDirName === "category-service") {
+      dbName = process.env.CATEGORY_DB_NAME || "category_db";
+    } else if (serviceDirName === "seller-service") {
+      dbName = process.env.SELLER_DB_NAME || "seller_db";
+    } else if (serviceDirName === "pricing-service") {
+      dbName = process.env.PRICING_DB_NAME || "pricing_db";
+    } else if (serviceDirName === "tax-service") {
+      dbName = process.env.TAX_DB_NAME || "tax_db";
+    } else if (serviceDirName === "coupon-service") {
+      dbName = process.env.COUPON_DB_NAME || "coupon_db";
+    } else if (serviceDirName === "wallet-service") {
+      dbName = process.env.WALLET_DB_NAME || "wallet_db";
+    } else if (serviceDirName === "commission-service") {
+      dbName = process.env.COMMISSION_DB_NAME || "commission_db";
+    } else if (serviceDirName === "wishlist-service") {
+      dbName = process.env.WISHLIST_DB_NAME || "wishlist_db";
+    } else if (serviceDirName === "review-service") {
+      dbName = process.env.REVIEW_DB_NAME || "review_db";
+    } else if (serviceDirName === "loyalty-service") {
+      dbName = process.env.LOYALTY_DB_NAME || "loyalty_db";
     }
     
     if (dbName) {

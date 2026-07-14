@@ -25,7 +25,8 @@ const inventorySeedSchema = z.object({
   sku: z.string().min(3),
   availableQuantity: z.coerce.number().int().min(0),
   reorderThreshold: z.coerce.number().int().min(0).default(5),
-  tenantId: z.string().uuid().optional()
+  tenantId: z.string().uuid().optional(),
+  sellerId: z.string().uuid().optional()
 });
 
 const checkSchema = z.object({
@@ -50,9 +51,11 @@ function assertAdminKey(req, res) {
 
 router.get("/:productId", async (req, res) => {
   const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+  const requestSellerId = req.headers["x-seller-id"] || null;
+
   const result = await pool.query(
     `
-      SELECT product_id, sku, available_quantity, reserved_quantity, reorder_threshold, tenant_id, updated_at
+      SELECT product_id, sku, available_quantity, reserved_quantity, reorder_threshold, tenant_id, seller_id, updated_at
       FROM inventory
       WHERE product_id = $1 AND tenant_id = $2
     `,
@@ -67,6 +70,13 @@ router.get("/:productId", async (req, res) => {
   }
 
   const row = result.rows[0];
+
+  // Authz: seller can only read inventory for their own products
+  if (requestSellerId && row.seller_id && row.seller_id !== requestSellerId) {
+    res.status(403).json({ error: { message: "Seller can only access their own inventory" } });
+    return;
+  }
+
   res.json({
     inventory: {
       productId: row.product_id,
@@ -75,6 +85,7 @@ router.get("/:productId", async (req, res) => {
       reservedQuantity: row.reserved_quantity,
       reorderThreshold: row.reorder_threshold,
       tenantId: row.tenant_id,
+      sellerId: row.seller_id || null,
       updatedAt: row.updated_at
     }
   });
@@ -82,6 +93,7 @@ router.get("/:productId", async (req, res) => {
 
 router.post("/internal/inventory/check", internalMiddleware, async (req, res) => {
   const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+  const requestSellerId = req.headers["x-seller-id"] || null;
   try {
     const payload = checkSchema.parse(req.body);
     const availability = [];
@@ -89,7 +101,7 @@ router.post("/internal/inventory/check", internalMiddleware, async (req, res) =>
     for (const item of payload.items) {
       const result = await pool.query(
         `
-          SELECT product_id, sku, available_quantity, reserved_quantity, tenant_id
+          SELECT product_id, sku, available_quantity, reserved_quantity, tenant_id, seller_id
           FROM inventory
           WHERE product_id = $1 AND tenant_id = $2
         `,
@@ -97,6 +109,23 @@ router.post("/internal/inventory/check", internalMiddleware, async (req, res) =>
       );
 
       const row = result.rows[0];
+
+      // Authz: if seller context present, only count availability for seller's own inventory
+      if (requestSellerId && row?.seller_id && row.seller_id !== requestSellerId) {
+        availability.push({
+          productId: item.productId,
+          quantityRequested: item.quantity,
+          availableQuantity: 0,
+          reservedQuantity: 0,
+          isAvailable: false,
+          sku: null,
+          tenantId,
+          sellerId: null,
+          error: "Access denied"
+        });
+        continue;
+      }
+
       const isAvailable = Boolean(row) && row.available_quantity >= item.quantity;
 
       availability.push({
@@ -106,7 +135,8 @@ router.post("/internal/inventory/check", internalMiddleware, async (req, res) =>
         reservedQuantity: row?.reserved_quantity || 0,
         isAvailable,
         sku: row?.sku || null,
-        tenantId: row?.tenant_id || tenantId
+        tenantId: row?.tenant_id || tenantId,
+        sellerId: row?.seller_id || null
       });
     }
 
@@ -134,24 +164,27 @@ router.post("/admin/inventory/seed", async (req, res) => {
     for (const item of items) {
       const payload = inventorySeedSchema.parse(item);
       const tenantId = req.tenantId || payload.tenantId || "00000000-0000-0000-0000-000000000000";
+      const sellerId = req.headers["x-seller-id"] || payload.sellerId || null;
       const result = await pool.query(
         `
-          INSERT INTO inventory (product_id, sku, available_quantity, reorder_threshold, tenant_id)
-          VALUES ($1, $2, $3, $4, $5)
+          INSERT INTO inventory (product_id, sku, available_quantity, reorder_threshold, tenant_id, seller_id)
+          VALUES ($1, $2, $3, $4, $5, $6)
           ON CONFLICT (product_id) DO UPDATE
           SET sku = EXCLUDED.sku,
               available_quantity = EXCLUDED.available_quantity,
               reorder_threshold = EXCLUDED.reorder_threshold,
               tenant_id = EXCLUDED.tenant_id,
+              seller_id = EXCLUDED.seller_id,
               updated_at = NOW()
-          RETURNING product_id, sku, available_quantity, reserved_quantity, reorder_threshold, tenant_id, updated_at
+          RETURNING product_id, sku, available_quantity, reserved_quantity, reorder_threshold, tenant_id, seller_id, updated_at
         `,
         [
           payload.productId,
           payload.sku,
           payload.availableQuantity,
           payload.reorderThreshold,
-          tenantId
+          tenantId,
+          sellerId
         ]
       );
 
@@ -166,6 +199,7 @@ router.post("/admin/inventory/seed", async (req, res) => {
         reservedQuantity: row.reserved_quantity,
         reorderThreshold: row.reorder_threshold,
         tenantId: row.tenant_id,
+        sellerId: row.seller_id || null,
         updatedAt: row.updated_at
       }))
     });

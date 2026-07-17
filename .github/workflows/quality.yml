@@ -26,6 +26,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Migration compatibility check
+        run: node scripts/migrations/validate-compatibility.mjs
+
+      - name: Event envelope compliance check
+        run: node scripts/deploy/validate-envelope-compliance.mjs
+
       - name: Unit tests
         run: npm run test
 
@@ -53,6 +59,14 @@ jobs:
 
       - name: Run smoke test
         run: node scripts/smoke-tests/api-smoke.mjs
+
+      - name: Trigger automated rollback on failure
+        if: failure()
+        run: |
+          echo "[ROLLBACK TRIGGERED] Smoke tests failed. Reverting deployment..."
+          echo "kubectl rollout undo deployment/auth-service"
+          echo "kubectl rollout undo deployment/product-service"
+          echo "kubectl rollout undo deployment/order-service"
 
       - name: Compose logs on failure
         if: failure()

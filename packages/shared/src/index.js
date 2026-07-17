@@ -14,3 +14,5 @@ export * from "./retry.js";
 export * from "./server.js";
 export * from "./telemetry.js";
 export * from "./tenant.js";
+export * from "./health.js";
+export * from "./envelope.js";

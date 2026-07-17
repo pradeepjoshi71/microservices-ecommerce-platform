@@ -1,6 +1,7 @@
 import amqp from "amqplib";
 import { getCorrelationId } from "./correlation.js";
 import { createClient } from "redis";
+import { activeConnections } from "./health.js";
 
 const EXCHANGE = "commerce.events";
 
@@ -27,7 +28,7 @@ export async function createRabbitMqClient({ url, serviceName, logger }) {
 
     await channel.assertExchange(EXCHANGE, "topic", { durable: true });
 
-    return {
+    const client = {
       async publish(routingKey, payload, headers = {}) {
         channel.publish(
           EXCHANGE,
@@ -87,6 +88,8 @@ export async function createRabbitMqClient({ url, serviceName, logger }) {
         await connection.close();
       }
     };
+    activeConnections.rabbitmq.push(client);
+    return client;
   } catch (err) {
     if (scopedLogger?.error) {
       scopedLogger.error({
@@ -102,7 +105,7 @@ export async function createRabbitMqClient({ url, serviceName, logger }) {
 
     let closed = false;
 
-    return {
+    const client = {
       async publish(routingKey, payload, headers = {}) {
         if (closed) return;
         const msgStr = JSON.stringify({
@@ -174,5 +177,7 @@ export async function createRabbitMqClient({ url, serviceName, logger }) {
         await redisClient.disconnect();
       }
     };
+    activeConnections.rabbitmq.push(client);
+    return client;
   }
 }

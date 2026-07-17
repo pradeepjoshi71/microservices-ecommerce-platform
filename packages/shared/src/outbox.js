@@ -1,3 +1,5 @@
+import { validateEventEnvelope } from "./envelope.js";
+
 /**
  * Transactional Outbox Pattern — Shared Utilities
  *
@@ -48,15 +50,25 @@ export function createOutboxWriter(pool, aggregateType) {
      * @param {import('pg').PoolClient} client  - Must be inside an active BEGIN/COMMIT block
      * @param {{ aggregateId: string, eventType: string, payload: object, tenantId?: string }} opts
      */
-    async write(client, { aggregateId, eventType, payload = {}, tenantId = "00000000-0000-0000-0000-000000000000" }) {
+    async write(client, { aggregateId, eventType, payload = {}, tenantId = "00000000-0000-0000-0000-000000000000", source, correlationId }) {
       if (!client) throw new Error("outbox.write: client is required");
       if (!aggregateId) throw new Error("outbox.write: aggregateId is required");
       if (!eventType) throw new Error("outbox.write: eventType is required");
 
+      const envelope = {
+        type: eventType,
+        source: source || aggregateType,
+        tenantId,
+        correlationId,
+        data: payload
+      };
+
+      const validated = validateEventEnvelope(envelope);
+
       await client.query(
         `INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload, tenant_id)
          VALUES ($1, $2, $3, $4, $5)`,
-        [aggregateType, String(aggregateId), eventType, JSON.stringify(payload), tenantId]
+        [aggregateType, String(aggregateId), eventType, JSON.stringify(validated), tenantId]
       );
     }
   };

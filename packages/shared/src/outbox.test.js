@@ -52,7 +52,7 @@ test("write inserts correct columns into outbox_events", async () => {
     aggregateId: "wallet-123",
     eventType: "wallet.credited",
     payload: { amount: 100, currency: "INR" },
-    tenantId: "tenant-abc"
+    tenantId: "11111111-1111-1111-1111-111111111111"
   });
 
   assert.equal(client._rows.length, 1);
@@ -60,8 +60,10 @@ test("write inserts correct columns into outbox_events", async () => {
   assert.equal(row.aggregate_type, "wallet");
   assert.equal(row.aggregate_id, "wallet-123");
   assert.equal(row.event_type, "wallet.credited");
-  assert.deepEqual(row.payload, { amount: 100, currency: "INR" });
-  assert.equal(row.tenant_id, "tenant-abc");
+  assert.deepEqual(row.payload.data, { amount: 100, currency: "INR" });
+  assert.equal(row.payload.source, "wallet");
+  assert.equal(row.payload.specversion, "1.0");
+  assert.equal(row.tenant_id, "11111111-1111-1111-1111-111111111111");
   assert.equal(row.published, false, "Newly written event must be unpublished");
 });
 
@@ -95,10 +97,24 @@ test("multiple writes accumulate in same client (same transaction simulation)", 
   const writer = createOutboxWriter({}, "wallet");
   const client = makeClient();
 
-  await writer.write(client, { aggregateId: "w-1", eventType: "wallet.credited", payload: { amount: 50 }, tenantId: "t1" });
-  await writer.write(client, { aggregateId: "w-1", eventType: "wallet.debited", payload: { amount: 20 }, tenantId: "t1" });
+  await writer.write(client, { aggregateId: "w-1", eventType: "wallet.credited", payload: { amount: 50 }, tenantId: "22222222-2222-2222-2222-222222222222" });
+  await writer.write(client, { aggregateId: "w-1", eventType: "wallet.debited", payload: { amount: 20 }, tenantId: "22222222-2222-2222-2222-222222222222" });
 
   assert.equal(client._rows.length, 2);
   assert.equal(client._rows[0].event_type, "wallet.credited");
   assert.equal(client._rows[1].event_type, "wallet.debited");
+});
+
+test("write rejects non-compliant writes (e.g. invalid tenantId UUID)", async () => {
+  const writer = createOutboxWriter({}, "wallet");
+  const client = makeClient();
+  await assert.rejects(
+    () => writer.write(client, {
+      aggregateId: "w-1",
+      eventType: "wallet.credited",
+      payload: { amount: 50 },
+      tenantId: "not-a-uuid"
+    }),
+    /invalid/i
+  );
 });

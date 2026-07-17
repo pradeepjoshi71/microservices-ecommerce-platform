@@ -10,6 +10,9 @@ import {
   startHttpServer,
   tenantContextMiddleware,
   withRequestContext,
+  createPgHealthChecker,
+  createRedisHealthChecker,
+  createRabbitMqHealthChecker,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
@@ -343,6 +346,11 @@ await startHttpServer({
       serviceName: config.SERVICE_NAME,
       logger: app.locals.logger
     });
+    app.locals.healthChecks = {
+      db: createPgHealthChecker(pool),
+      redis: createRedisHealthChecker(redis),
+      rabbitmq: createRabbitMqHealthChecker(rabbitMq)
+    };
   },
   onShutdown: async () => {
     await pool.end();

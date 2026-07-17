@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import express from "express";
 import {
   authenticateRequest,
@@ -9,6 +10,7 @@ import {
   startHttpServer,
   tenantContextMiddleware,
   withRequestContext,
+  requireInternalToken,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
@@ -22,6 +24,7 @@ const redis = await createRedisConnection(config.REDIS_URL);
 const router = express.Router();
 const authMiddleware = authenticateRequest(config.JWT_SECRET);
 const idemMiddleware = idempotencyMiddleware(redis, config.SERVICE_NAME);
+const internalMiddleware = requireInternalToken(config.INTERNAL_SERVICE_TOKEN);
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -425,6 +428,160 @@ router.post("/:id/redeem", authMiddleware, async (req, res) => {
   } catch (error) {
     await client.query("ROLLBACK");
     res.status(500).json({ error: { message: "Coupon redemption failed" } });
+  } finally {
+    client.release();
+  }
+const reserveCouponSchema = z.object({
+  code: z.string().min(3).toUpperCase(),
+  userId: z.string().uuid(),
+  expiresAt: z.string().datetime()
+});
+
+const couponActionSchema = z.object({
+  reservationId: z.string().uuid(),
+  orderId: z.string().uuid().optional()
+});
+
+router.post("/internal/coupons/reserve", internalMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+  const client = await pool.connect();
+  try {
+    const payload = reserveCouponSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    const couponResult = await client.query(
+      `SELECT * FROM coupons WHERE code = $1 AND tenant_id = $2 FOR UPDATE`,
+      [payload.code, tenantId]
+    );
+
+    if (couponResult.rowCount === 0) {
+      throw new Error("Coupon not found");
+    }
+
+    const coupon = couponResult.rows[0];
+    if (coupon.status !== "active") {
+      throw new Error("Coupon is inactive");
+    }
+
+    const now = new Date();
+    if (coupon.valid_from && new Date(coupon.valid_from) > now) {
+      throw new Error("Coupon is not active yet");
+    }
+    if (coupon.valid_until && new Date(coupon.valid_until) < now) {
+      throw new Error("Coupon has expired");
+    }
+
+    if (coupon.usage_limit !== null) {
+      const activeRes = await client.query(
+        `SELECT COUNT(*)::int as count FROM coupon_reservations
+         WHERE coupon_id = $1 AND status = 'active' AND expires_at > NOW()`,
+        [coupon.id]
+      );
+      const activeCount = activeRes.rows[0].count;
+      if (coupon.usage_count + activeCount >= coupon.usage_limit) {
+        throw new Error("Coupon usage limit reached");
+      }
+    }
+
+    const reservationId = randomUUID();
+    await client.query(
+      `INSERT INTO coupon_reservations (id, coupon_id, user_id, status, expires_at, tenant_id)
+       VALUES ($1, $2, $3, 'active', $4, $5)`,
+      [reservationId, coupon.id, payload.userId, payload.expiresAt, tenantId]
+    );
+
+    await client.query("COMMIT");
+    res.json({ reservationId, status: "active" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/internal/coupons/apply", internalMiddleware, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const payload = couponActionSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    const resRows = await client.query(
+      `SELECT * FROM coupon_reservations
+       WHERE id = $1 AND status = 'active' AND expires_at > NOW() FOR UPDATE`,
+      [payload.reservationId]
+    );
+
+    if (resRows.rowCount === 0) {
+      throw new Error("Reservation not found, completed, or expired");
+    }
+
+    const reservation = resRows.rows[0];
+
+    // Increment usage count (this triggers the DB check constraint if limit is exceeded!)
+    const updateCoupon = await client.query(
+      `UPDATE coupons
+       SET usage_count = usage_count + 1, updated_at = NOW()
+       WHERE id = $1
+       RETURNING id, tenant_id`,
+      [reservation.coupon_id]
+    );
+
+    if (updateCoupon.rowCount === 0) {
+      throw new Error("Coupon not found");
+    }
+
+    await client.query(
+      `INSERT INTO coupon_usages (coupon_id, tenant_id, user_id, order_id)
+       VALUES ($1, $2, $3, $4)`,
+      [reservation.coupon_id, reservation.tenant_id, reservation.user_id, payload.orderId || null]
+    );
+
+    await client.query(
+      `UPDATE coupon_reservations
+       SET status = 'redeemed'
+       WHERE id = $1`,
+      [payload.reservationId]
+    );
+
+    await client.query("COMMIT");
+    res.json({ status: "applied" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/internal/coupons/release", internalMiddleware, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const payload = couponActionSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    const resRows = await client.query(
+      `SELECT id FROM coupon_reservations
+       WHERE id = $1 AND status = 'active' FOR UPDATE`,
+      [payload.reservationId]
+    );
+
+    if (resRows.rowCount === 0) {
+      throw new Error("Active reservation not found");
+    }
+
+    await client.query(
+      `UPDATE coupon_reservations
+       SET status = 'released'
+       WHERE id = $1`,
+      [payload.reservationId]
+    );
+
+    await client.query("COMMIT");
+    res.json({ status: "released" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
   } finally {
     client.release();
   }

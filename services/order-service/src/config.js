@@ -10,6 +10,10 @@ export const config = loadConfig(
     INTERNAL_SERVICE_TOKEN: z.string().min(8),
     CART_SERVICE_URL: z.string().url(),
     PAYMENT_SERVICE_URL: z.string().url(),
-    INVENTORY_SERVICE_URL: z.string().url()
+    INVENTORY_SERVICE_URL: z.string().url(),
+    COUPON_SERVICE_URL: z.string().url().default("http://localhost:3002"),
+    LOYALTY_SERVICE_URL: z.string().url().default("http://localhost:3007"),
+    WALLET_SERVICE_URL: z.string().url().default("http://localhost:3009"),
+    NEW_SAGA_ENABLED: z.coerce.boolean().default(false)
   })
 );

@@ -8,6 +8,7 @@ import {
 } from "prom-client";
 import { correlationIdMiddleware, getCorrelationId } from "./correlation.js";
 import { createLogger, withRequestContext } from "./logger.js";
+import { checkHealth } from "./health.js";
 
 export function createServiceApp({ serviceName, version = "1.0.0" }) {
   const logger = createLogger(serviceName);
@@ -30,6 +31,7 @@ export function createServiceApp({ serviceName, version = "1.0.0" }) {
   app.locals.logger = logger;
   app.locals.ready = false;
   app.locals.serviceName = serviceName;
+  app.locals.healthChecks = {};
   app.locals.metricsRegistry = metricsRegistry;
   app.disable("x-powered-by");
   app.use(helmet());
@@ -73,7 +75,7 @@ export function createServiceApp({ serviceName, version = "1.0.0" }) {
     });
   });
 
-  app.get("/readyz", (_req, res) => {
+  app.get("/readyz", async (_req, res) => {
     if (!app.locals.ready) {
       res.status(503).json({
         status: "not_ready",
@@ -82,9 +84,21 @@ export function createServiceApp({ serviceName, version = "1.0.0" }) {
       return;
     }
 
+    const health = await checkHealth(app.locals.healthChecks);
+
+    if (health.status !== "UP") {
+      res.status(503).json({
+        status: "down",
+        service: serviceName,
+        ...health
+      });
+      return;
+    }
+
     res.json({
       status: "ready",
-      service: serviceName
+      service: serviceName,
+      ...health
     });
   });
 

@@ -9,8 +9,10 @@ import {
   z
 } from "@msep/shared";
 import { config } from "./config.js";
+import { startCommissionConsumer } from "./consumers/index.js";
 
 await initializeTelemetry(config.SERVICE_NAME);
+let rabbitMq;
 
 const app = createServiceApp({ serviceName: config.SERVICE_NAME });
 app.use(tenantContextMiddleware);
@@ -403,9 +405,11 @@ await startHttpServer({
   serviceName: config.SERVICE_NAME,
   onStartup: async () => {
     await pool.query("SELECT 1");
+    rabbitMq = await startCommissionConsumer(pool, app.locals.logger);
   },
   onShutdown: async () => {
     await pool.end();
+    await rabbitMq?.close();
   }
 });
 

@@ -39,6 +39,30 @@ const services = [
     connectionString:
       process.env.AUDIT_DATABASE_URL ||
       "postgres://postgres:postgres@localhost:5432/audit_db"
+  },
+  {
+    migrations: "services/coupon-service/migrations",
+    connectionString:
+      process.env.COUPON_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/coupon_db"
+  },
+  {
+    migrations: "services/wallet-service/migrations",
+    connectionString:
+      process.env.WALLET_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/wallet_db"
+  },
+  {
+    migrations: "services/loyalty-service/migrations",
+    connectionString:
+      process.env.LOYALTY_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/loyalty_db"
+  },
+  {
+    migrations: "services/reconciliation-service/src/db/migrations",
+    connectionString:
+      process.env.RECONCILIATION_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/reconciliation_db"
   }
 ];
 

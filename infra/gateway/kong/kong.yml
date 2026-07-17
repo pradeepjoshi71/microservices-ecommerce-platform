@@ -10,7 +10,7 @@ consumers:
 
 services:
   - name: auth-signup
-    url: http://auth-service:4001/auth/signup
+    url: http://auth-upstream/auth/signup
     routes:
       - name: auth-signup-route
         paths:
@@ -46,6 +46,7 @@ services:
           minute: 20
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -66,7 +67,7 @@ services:
           path: /dev/stdout
 
   - name: auth-login
-    url: http://auth-service:4001/auth/login
+    url: http://auth-upstream/auth/login
     routes:
       - name: auth-login-route
         paths:
@@ -102,6 +103,7 @@ services:
           minute: 30
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -122,7 +124,7 @@ services:
           path: /dev/stdout
 
   - name: auth-profile
-    url: http://auth-service:4001/auth/me
+    url: http://auth-upstream/auth/me
     routes:
       - name: auth-profile-route
         paths:
@@ -164,6 +166,7 @@ services:
           minute: 120
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -184,7 +187,7 @@ services:
           path: /dev/stdout
 
   - name: products-catalog
-    url: http://product-service:4002/products
+    url: http://product-upstream/products
     routes:
       - name: products-catalog-route
         paths:
@@ -220,6 +223,7 @@ services:
           minute: 200
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -281,6 +285,7 @@ services:
           minute: 20
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -347,6 +352,7 @@ services:
           minute: 60
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -411,6 +417,7 @@ services:
           minute: 30
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -472,6 +479,7 @@ services:
           minute: 20
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -533,6 +541,7 @@ services:
           minute: 30
           redis_host: redis
           redis_port: 6379
+          redis_password: redis-dev-password
       - name: request-transformer
         config:
           remove:
@@ -551,3 +560,13 @@ services:
       - name: file-log
         config:
           path: /dev/stdout
+
+upstreams:
+  - name: auth-upstream
+    targets:
+      - target: auth-service:4001
+        weight: 100
+  - name: product-upstream
+    targets:
+      - target: product-service:4002
+        weight: 100

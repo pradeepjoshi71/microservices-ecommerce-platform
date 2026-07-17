@@ -7,6 +7,7 @@ import {
   initializeTelemetry,
   requireInternalToken,
   startHttpServer,
+  createRedisHealthChecker,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
@@ -138,6 +139,9 @@ await startHttpServer({
   serviceName: config.SERVICE_NAME,
   onStartup: async () => {
     redis = await createRedisConnection(config.REDIS_URL);
+    app.locals.healthChecks = {
+      redis: createRedisHealthChecker(redis)
+    };
   },
   onShutdown: async () => {
     await redis?.quit();

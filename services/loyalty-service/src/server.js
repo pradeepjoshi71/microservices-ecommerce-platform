@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import express from "express";
 import {
   authenticateRequest,
@@ -8,9 +9,11 @@ import {
   startHttpServer,
   tenantContextMiddleware,
   withRequestContext,
+  requireInternalToken,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
+import { handleLoyaltyAccrualMessage } from "./consumers/index.js";
 import { accruePoints } from "./accrual.js";
 
 await initializeTelemetry(config.SERVICE_NAME);
@@ -20,6 +23,7 @@ app.use(tenantContextMiddleware);
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
 const router = express.Router();
 const authMiddleware = authenticateRequest(config.JWT_SECRET);
+const internalMiddleware = requireInternalToken(config.INTERNAL_SERVICE_TOKEN);
 let rabbitMq;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -184,6 +188,145 @@ router.post("/redeem", authMiddleware, async (req, res) => {
     logger.error({ event: "loyalty.redemption.failed", error: error.message });
     res.status(500).json({ error: { message: "Loyalty redemption failed" } });
   }
+const loyaltyHoldSchema = z.object({
+  userId: z.string().uuid(),
+  points: z.coerce.number().int().positive(),
+  reference: z.string().optional().nullable(),
+  expiresAt: z.string().datetime()
+});
+
+const loyaltyActionSchema = z.object({
+  holdId: z.string().uuid()
+});
+
+router.post("/internal/loyalty/hold", internalMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+  const client = await pool.connect();
+  try {
+    const payload = loyaltyHoldSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    // Get or create loyalty account
+    const accountRes = await client.query(
+      `INSERT INTO loyalty_accounts (tenant_id, user_id, points)
+       VALUES ($1, $2, 0)
+       ON CONFLICT (tenant_id, user_id) DO UPDATE
+         SET updated_at = NOW()
+       RETURNING *`,
+      [tenantId, payload.userId]
+    );
+
+    const account = accountRes.rows[0];
+
+    // Query active holds
+    const holdsRes = await client.query(
+      `SELECT COALESCE(SUM(points), 0)::int as total_held
+       FROM loyalty_holds
+       WHERE account_id = $1 AND status = 'HELD' AND expires_at > NOW()`,
+      [account.id]
+    );
+    const totalHeld = holdsRes.rows[0].total_held;
+    const availablePoints = account.points - totalHeld;
+
+    if (availablePoints < payload.points) {
+      throw new Error("Insufficient points for loyalty hold");
+    }
+
+    const holdId = randomUUID();
+    await client.query(
+      `INSERT INTO loyalty_holds (id, account_id, points, status, reference, expires_at, tenant_id)
+       VALUES ($1, $2, $3, 'HELD', $4, $5, $6)`,
+      [holdId, account.id, payload.points, payload.reference || null, payload.expiresAt, tenantId]
+    );
+
+    await client.query("COMMIT");
+    res.json({ holdId, status: "HELD" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/internal/loyalty/redeem", internalMiddleware, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const payload = loyaltyActionSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    const holdRes = await client.query(
+      `SELECT * FROM loyalty_holds WHERE id = $1 AND status = 'HELD' AND expires_at > NOW() FOR UPDATE`,
+      [payload.holdId]
+    );
+
+    if (holdRes.rowCount === 0) {
+      throw new Error("Active hold not found or expired");
+    }
+
+    const hold = holdRes.rows[0];
+
+    // Decrement loyalty account points
+    await client.query(
+      `UPDATE loyalty_accounts
+       SET points = points - $1, updated_at = NOW()
+       WHERE id = $2`,
+      [hold.points, hold.account_id]
+    );
+
+    await client.query(
+      `INSERT INTO loyalty_transactions (account_id, tenant_id, type, points, reference_id, description)
+       VALUES ($1, $2, 'redemption', $3, $4, $5)`,
+      [hold.account_id, hold.tenant_id, hold.points, hold.reference, `Hold redemption for ${hold.id}`]
+    );
+
+    await client.query(
+      `UPDATE loyalty_holds
+       SET status = 'DEBITED', updated_at = NOW()
+       WHERE id = $1`,
+      [payload.holdId]
+    );
+
+    await client.query("COMMIT");
+    res.json({ status: "DEBITED" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/internal/loyalty/release", internalMiddleware, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const payload = loyaltyActionSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    const holdRes = await client.query(
+      `SELECT id FROM loyalty_holds WHERE id = $1 AND status = 'HELD' FOR UPDATE`,
+      [payload.holdId]
+    );
+
+    if (holdRes.rowCount === 0) {
+      throw new Error("Active hold not found");
+    }
+
+    await client.query(
+      `UPDATE loyalty_holds
+       SET status = 'RELEASED', updated_at = NOW()
+       WHERE id = $1`,
+      [payload.holdId]
+    );
+
+    await client.query("COMMIT");
+    res.json({ status: "RELEASED" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
+  } finally {
+    client.release();
+  }
 });
 
 app.use("/loyalty", router);
@@ -202,13 +345,7 @@ async function startRabbitMqSubscription() {
       queue: "loyalty-order-paid-queue",
       bindings: ["order.paid"],
       onMessage: async (payload, routingKey, headers) => {
-        logger.info({ event: "order_paid.received", orderId: payload.orderId });
-        await accruePoints({
-          userId: payload.userId,
-          totalAmount: payload.totalAmount,
-          tenantId: payload.tenantId || headers["x-tenant-id"],
-          orderId: payload.orderId
-        });
+        await handleLoyaltyAccrualMessage(payload, headers, accruePoints, logger);
       }
     });
 

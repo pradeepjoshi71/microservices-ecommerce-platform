@@ -11,9 +11,12 @@ import {
   initializeTelemetry,
   startHttpServer,
   tenantContextMiddleware,
+  createPgHealthChecker,
+  createRabbitMqHealthChecker,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
+import { OrderSagaOrchestrator } from "./services/saga/order-saga.js";
 
 await initializeTelemetry(config.SERVICE_NAME);
 
@@ -26,11 +29,16 @@ const outboxWriter = createOutboxWriter(pool, "order");
 const cartClient = createServiceClient({ baseURL: config.CART_SERVICE_URL });
 const paymentClient = createServiceClient({ baseURL: config.PAYMENT_SERVICE_URL });
 const inventoryClient = createServiceClient({ baseURL: config.INVENTORY_SERVICE_URL });
+const couponClient = createServiceClient({ baseURL: config.COUPON_SERVICE_URL });
+const loyaltyClient = createServiceClient({ baseURL: config.LOYALTY_SERVICE_URL });
+const walletClient = createServiceClient({ baseURL: config.WALLET_SERVICE_URL });
+const internalMiddleware = requireInternalToken(config.INTERNAL_SERVICE_TOKEN);
 let rabbitMq;
 
 const createOrderSchema = z.object({
   paymentMethod: z.string().default("upi"),
-  forcePaymentResult: z.enum(["success", "failure"]).optional()
+  forcePaymentResult: z.enum(["success", "failure"]).optional(),
+  idempotencyKey: z.string().optional()
 });
 
 function mapOrderRows(orderRows, itemRows) {
@@ -172,12 +180,74 @@ router.get("/:orderId", authMiddleware, async (req, res) => {
   }
 });
 
+router.get("/internal/orders/:orderId", internalMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+  try {
+    const orderRows = await pool.query(
+      `
+        SELECT id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
+        FROM orders
+        WHERE id = $1 AND tenant_id = $2
+      `,
+      [req.params.orderId, tenantId]
+    );
+
+    if (orderRows.rowCount === 0) {
+      res.status(404).json({
+        error: { message: "Order not found" }
+      });
+      return;
+    }
+
+    const itemRows = await pool.query(
+      `
+        SELECT id, order_id, product_id, sku, name, unit_price, quantity
+        FROM order_items
+        WHERE order_id = $1
+      `,
+      [req.params.orderId]
+    );
+
+    res.json({
+      order: mapOrderRows(orderRows.rows, itemRows.rows)[0]
+    });
+  } catch (error) {
+    res.status(500).json({
+      error: { message: error.message }
+    });
+  }
+});
+
 router.post("/", authMiddleware, async (req, res) => {
-  const client = await pool.connect();
   const tenantId = req.tenantId || req.user?.tenant_id || "00000000-0000-0000-0000-000000000000";
 
   try {
     const payload = createOrderSchema.parse(req.body);
+    const idempotencyKey = payload.idempotencyKey;
+
+    if (idempotencyKey) {
+      const existingOrderRows = await pool.query(
+        `SELECT id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, created_at
+         FROM orders
+         WHERE idempotency_key = $1 AND tenant_id = $2`,
+        [idempotencyKey, tenantId]
+      );
+      if (existingOrderRows.rowCount > 0) {
+        const existingOrder = existingOrderRows.rows[0];
+        const existingItems = await pool.query(
+          `SELECT id, order_id, product_id, sku, name, unit_price, quantity
+           FROM order_items
+           WHERE order_id = $1`,
+          [existingOrder.id]
+        );
+        res.json({
+          order: mapOrderRows([existingOrder], existingItems.rows)[0]
+        });
+        return;
+      }
+    }
+
+    const client = await pool.connect();
     const internalHeaders = {
       "x-internal-token": config.INTERNAL_SERVICE_TOKEN,
       "x-tenant-id": tenantId
@@ -213,6 +283,132 @@ router.post("/", authMiddleware, async (req, res) => {
       return;
     }
 
+    if (config.NEW_SAGA_ENABLED) {
+      const orchestrator = new OrderSagaOrchestrator({
+        orderId: randomUUID(),
+        userId: req.user.sub,
+        tenantId,
+        cart,
+        paymentMethod: payload.paymentMethod,
+        forcePaymentResult: payload.forcePaymentResult,
+        clients: {
+          couponClient,
+          inventoryClient,
+          walletClient,
+          loyaltyClient,
+          paymentClient
+        }
+      });
+
+      const sagaRes = await orchestrator.execute();
+      if (sagaRes.status === "failed") {
+        res.status(400).json({
+          error: { message: "Checkout failed", details: sagaRes.error }
+        });
+        client.release();
+        return;
+      }
+
+      const orderId = orchestrator.orderId;
+      const orderStatus = sagaRes.status;
+      const paymentReference = sagaRes.paymentId || "mock-ref";
+
+      await client.query("BEGIN");
+      await client.query(
+        `
+          INSERT INTO orders (id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, idempotency_key)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        `,
+        [
+          orderId,
+          req.user.sub,
+          req.headers["x-seller-id"] || null,
+          orderStatus,
+          orderStatus === "confirmed" ? "captured" : "pending_verification",
+          paymentReference,
+          cart.totalAmount,
+          cart.currency,
+          tenantId,
+          idempotencyKey
+        ]
+      );
+
+      for (const item of cart.items) {
+        await client.query(
+          `
+            INSERT INTO order_items (order_id, product_id, sku, name, unit_price, quantity)
+            VALUES ($1, $2, $3, $4, $5, $6)
+          `,
+          [
+            orderId,
+            item.productId,
+            item.sku,
+            item.name,
+            item.unitPrice,
+            item.quantity
+          ]
+        );
+      }
+
+      if (orderStatus === "confirmed") {
+        await outboxWriter.write(client, {
+          aggregateId: orderId,
+          eventType: "order.paid",
+          payload: {
+            orderId,
+            userId: req.user.sub,
+            totalAmount: cart.totalAmount,
+            currency: cart.currency,
+            tenantId,
+            items: cart.items.map((item) => ({
+              productId: item.productId,
+              sku: item.sku,
+              name: item.name,
+              unitPrice: item.unitPrice,
+              quantity: item.quantity
+            }))
+          },
+          tenantId
+        });
+      }
+
+      await client.query("COMMIT");
+
+      if (orderStatus === "confirmed") {
+        await rabbitMq.publish("order.created", {
+          orderId,
+          userId: req.user.sub,
+          totalAmount: cart.totalAmount,
+          currency: cart.currency,
+          tenantId,
+          items: cart.items.map((item) => ({
+            productId: item.productId,
+            sku: item.sku,
+            name: item.name,
+            unitPrice: item.unitPrice,
+            quantity: item.quantity
+          }))
+        });
+
+        await cartClient.delete(`/cart/internal/${req.user.sub}`, {
+          headers: internalHeaders
+        });
+      }
+
+      res.json({
+        order: {
+          id: orderId,
+          userId: req.user.sub,
+          status: orderStatus,
+          totalAmount: cart.totalAmount,
+          currency: cart.currency,
+          items: cart.items
+        }
+      });
+      client.release();
+      return;
+    }
+
     const orderId = randomUUID();
     // Propagate seller_id: if caller provides x-seller-id, associate this order with that seller
     const sellerId = req.headers["x-seller-id"] || null;
@@ -227,7 +423,8 @@ router.post("/", authMiddleware, async (req, res) => {
           amount: cart.totalAmount,
           currency: cart.currency,
           paymentMethod: payload.paymentMethod,
-          forceResult: payload.forcePaymentResult
+          forceResult: payload.forcePaymentResult,
+          idempotencyKey: idempotencyKey
         },
         { headers: internalHeaders }
       );
@@ -245,8 +442,8 @@ router.post("/", authMiddleware, async (req, res) => {
     await client.query("BEGIN");
     await client.query(
       `
-        INSERT INTO orders (id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        INSERT INTO orders (id, user_id, seller_id, status, payment_status, payment_reference, total_amount, currency, tenant_id, idempotency_key)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
       `,
       [
         orderId,
@@ -257,7 +454,8 @@ router.post("/", authMiddleware, async (req, res) => {
         payment.paymentId,
         cart.totalAmount,
         cart.currency,
-        tenantId
+        tenantId,
+        idempotencyKey
       ]
     );
 
@@ -413,6 +611,10 @@ await startHttpServer({
       serviceName: config.SERVICE_NAME,
       logger: app.locals.logger
     });
+    app.locals.healthChecks = {
+      db: createPgHealthChecker(pool),
+      rabbitmq: createRabbitMqHealthChecker(rabbitMq)
+    };
   },
   onShutdown: async () => {
     await pool.end();

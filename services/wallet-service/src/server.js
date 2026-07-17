@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import express from "express";
 import {
   authenticateRequest,
@@ -8,6 +9,7 @@ import {
   startHttpServer,
   tenantContextMiddleware,
   withRequestContext,
+  requireInternalToken,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
@@ -19,6 +21,7 @@ app.use(tenantContextMiddleware);
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
 const router = express.Router();
 const authMiddleware = authenticateRequest(config.JWT_SECRET);
+const internalMiddleware = requireInternalToken(config.INTERNAL_SERVICE_TOKEN);
 
 // Outbox writer for wallet aggregate
 const outboxWriter = createOutboxWriter(pool, "wallet");
@@ -300,6 +303,157 @@ router.get("/transactions", authMiddleware, async (req, res) => {
     res.json({ transactions: result.rows.map(formatTx) });
   } catch (_error) {
     res.status(500).json({ error: { message: "Unable to fetch transaction history" } });
+  }
+const holdSchema = z.object({
+  userId: z.string().uuid(),
+  amount: z.coerce.number().positive(),
+  reference: z.string().optional().nullable(),
+  expiresAt: z.string().datetime()
+});
+
+const walletActionSchema = z.object({
+  holdId: z.string().uuid()
+});
+
+router.post("/internal/wallets/hold", internalMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+  const client = await pool.connect();
+  try {
+    const payload = holdSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    // Get or create wallet
+    const walletRes = await client.query(
+      `INSERT INTO wallets (tenant_id, user_id, balance, currency)
+       VALUES ($1, $2, 0.000000, 'USD')
+       ON CONFLICT (tenant_id, user_id) DO UPDATE
+         SET updated_at = wallets.updated_at
+       RETURNING *`,
+      [tenantId, payload.userId]
+    );
+
+    const wallet = walletRes.rows[0];
+
+    // Query active holds
+    const holdsRes = await client.query(
+      `SELECT COALESCE(SUM(amount), 0.000000) as total_held
+       FROM wallet_holds
+       WHERE wallet_id = $1 AND status = 'HELD' AND expires_at > NOW()`,
+      [wallet.id]
+    );
+    const totalHeld = Number(holdsRes.rows[0].total_held);
+    const availableBalance = Number(wallet.balance) - totalHeld;
+
+    if (availableBalance < payload.amount) {
+      throw new Error("Insufficient funds for wallet hold");
+    }
+
+    const holdId = randomUUID();
+    await client.query(
+      `INSERT INTO wallet_holds (id, wallet_id, amount, status, reference, expires_at, tenant_id)
+       VALUES ($1, $2, $3, 'HELD', $4, $5, $6)`,
+      [holdId, wallet.id, payload.amount, payload.reference || null, payload.expiresAt, tenantId]
+    );
+
+    await client.query("COMMIT");
+    res.json({ holdId, status: "HELD" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/internal/wallets/debit", internalMiddleware, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const payload = walletActionSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    const holdRes = await client.query(
+      `SELECT * FROM wallet_holds WHERE id = $1 AND status = 'HELD' AND expires_at > NOW() FOR UPDATE`,
+      [payload.holdId]
+    );
+
+    if (holdRes.rowCount === 0) {
+      throw new Error("Active hold not found or expired");
+    }
+
+    const hold = holdRes.rows[0];
+
+    // Decrement wallet balance
+    const updateWallet = await client.query(
+      `UPDATE wallets
+       SET balance = balance - $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, tenant_id`,
+      [hold.amount, hold.wallet_id]
+    );
+
+    await client.query(
+      `INSERT INTO wallet_transactions (wallet_id, tenant_id, type, amount, reference, description)
+       VALUES ($1, $2, 'debit', $3, $4, $5)`,
+      [hold.wallet_id, hold.tenant_id, hold.amount, hold.reference, `Hold debit for ${hold.id}`]
+    );
+
+    await client.query(
+      `UPDATE wallet_holds
+       SET status = 'DEBITED', updated_at = NOW()
+       WHERE id = $1`,
+      [payload.holdId]
+    );
+
+    await outboxWriter.write(client, {
+      tenantId: hold.tenant_id,
+      aggregateId: hold.wallet_id,
+      eventType: "wallet.debited",
+      payload: {
+        holdId: hold.id,
+        amount: hold.amount,
+        reference: hold.reference
+      }
+    });
+
+    await client.query("COMMIT");
+    res.json({ status: "DEBITED" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/internal/wallets/release", internalMiddleware, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const payload = walletActionSchema.parse(req.body);
+    await client.query("BEGIN");
+
+    const holdRes = await client.query(
+      `SELECT id FROM wallet_holds WHERE id = $1 AND status = 'HELD' FOR UPDATE`,
+      [payload.holdId]
+    );
+
+    if (holdRes.rowCount === 0) {
+      throw new Error("Active hold not found");
+    }
+
+    await client.query(
+      `UPDATE wallet_holds
+       SET status = 'RELEASED', updated_at = NOW()
+       WHERE id = $1`,
+      [payload.holdId]
+    );
+
+    await client.query("COMMIT");
+    res.json({ status: "RELEASED" });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: { message: error.message } });
+  } finally {
+    client.release();
   }
 });
 

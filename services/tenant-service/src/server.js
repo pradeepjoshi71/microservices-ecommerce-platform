@@ -6,6 +6,7 @@ import {
   initializeTelemetry,
   startHttpServer,
   withRequestContext,
+  createPgHealthChecker,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
@@ -273,6 +274,9 @@ await startHttpServer({
   serviceName: config.SERVICE_NAME,
   onStartup: async () => {
     await pool.query("SELECT 1");
+    app.locals.healthChecks = {
+      db: createPgHealthChecker(pool)
+    };
   },
   onShutdown: async () => {
     await pool.end();

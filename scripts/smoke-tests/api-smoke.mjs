@@ -23,7 +23,40 @@ async function request(path, options = {}) {
   return payload;
 }
 
+const SERVICES = [
+  { name: "auth-service", url: "http://localhost:4001/readyz" },
+  { name: "product-service", url: "http://localhost:4002/readyz" },
+  { name: "cart-service", url: "http://localhost:4003/readyz" },
+  { name: "order-service", url: "http://localhost:4004/readyz" },
+  { name: "inventory-service", url: "http://localhost:4005/readyz" },
+  { name: "payment-service", url: "http://localhost:4006/readyz" },
+  { name: "notification-service", url: "http://localhost:4007/readyz" },
+  { name: "tenant-service", url: "http://localhost:4008/readyz" },
+  { name: "audit-service", url: "http://localhost:4009/readyz" }
+];
+
+async function checkServiceReadiness() {
+  console.log("Checking readiness status for all services...");
+  for (const svc of SERVICES) {
+    try {
+      const res = await fetch(svc.url);
+      const data = await res.json();
+      if (!res.ok || (data.status !== "ready" && data.status !== "ok")) {
+        throw new Error(`Service ${svc.name} reported status ${data.status}: ${JSON.stringify(data)}`);
+      }
+      console.log(`[OK] Service ${svc.name} is ready. Status: ${data.status}`);
+    } catch (error) {
+      console.warn(`[WARNING] Could not verify readiness for ${svc.name} via ${svc.url}: ${error.message}`);
+      if (process.env.STRICT_READY_CHECK === "true") {
+        throw error;
+      }
+    }
+  }
+}
+
 async function main() {
+  await checkServiceReadiness();
+
   const seedProducts = await request("/admin/products/seed", {
     method: "POST",
     headers: {

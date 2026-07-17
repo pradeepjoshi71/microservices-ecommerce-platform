@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { getEventData } from "./consumers/index.js";
 
 // Mock DB
 function makeDb(initialRules = [], initialLedger = []) {
@@ -128,4 +129,20 @@ test("Commission Service — logs calculation to ledger", async () => {
   assert.equal(db._ledger[0].seller_id, "seller-abc");
   assert.equal(db._ledger[0].order_id, "order-xyz");
   assert.equal(db._ledger[0].commission_amount, 20);
+});
+
+test("Commission Service — getEventData tolerates both old and new envelope shapes", () => {
+  const oldShape = { orderId: "order-123", totalAmount: 150 };
+  const newShape = {
+    id: "evt-123",
+    specversion: "1.0",
+    type: "order.paid",
+    source: "order-service",
+    time: "2026-07-14T00:00:00Z",
+    data: { orderId: "order-123", totalAmount: 150 },
+    tenantId: "t1"
+  };
+
+  assert.deepEqual(getEventData(oldShape), oldShape);
+  assert.deepEqual(getEventData(newShape), newShape.data);
 });

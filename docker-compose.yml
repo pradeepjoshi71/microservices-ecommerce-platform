@@ -208,6 +208,9 @@ services:
       CART_SERVICE_URL: http://cart-service:4003
       PAYMENT_SERVICE_URL: http://payment-service:4006
       INVENTORY_SERVICE_URL: http://inventory-service:4005
+      COUPON_SERVICE_URL: http://coupon-service:4015
+      LOYALTY_SERVICE_URL: http://loyalty-service:4020
+      WALLET_SERVICE_URL: http://wallet-service:4016
     depends_on:
       postgres:
         condition: service_healthy
@@ -218,6 +221,12 @@ services:
       inventory-service:
         condition: service_started
       payment-service:
+        condition: service_started
+      coupon-service:
+        condition: service_started
+      wallet-service:
+        condition: service_started
+      loyalty-service:
         condition: service_started
     ports:
       - "4004:4004"
@@ -466,7 +475,7 @@ services:
       PORT: 4015
       SERVICE_NAME: coupon-service
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/coupon_db
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis-dev-password}@redis:6379
     depends_on:
       postgres:
         condition: service_healthy
@@ -554,6 +563,30 @@ services:
         condition: service_healthy
     ports:
       - "4020:4020"
+
+  reconciliation-service:
+    build:
+      context: .
+      dockerfile: services/reconciliation-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4021
+      SERVICE_NAME: reconciliation-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/reconciliation_db
+      AUDIT_SERVICE_URL: http://audit-service:4009
+      ORDER_SERVICE_URL: http://order-service:4004
+      PAYMENT_SERVICE_URL: http://payment-service:4006
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      audit-service:
+        condition: service_started
+      order-service:
+        condition: service_started
+    ports:
+      - "4021:4021"
 
   frontend:
     build:

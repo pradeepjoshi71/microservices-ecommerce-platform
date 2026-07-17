@@ -3,9 +3,11 @@ import {
   createRabbitMqClient,
   createServiceApp,
   initializeTelemetry,
-  startHttpServer
+  startHttpServer,
+  createRabbitMqHealthChecker
 } from "@msep/shared";
 import { config } from "./config.js";
+import { handleNotificationMessage } from "./consumers/index.js";
 
 await initializeTelemetry(config.SERVICE_NAME);
 
@@ -32,6 +34,9 @@ await startHttpServer({
       serviceName: config.SERVICE_NAME,
       logger: app.locals.logger
     });
+    app.locals.healthChecks = {
+      rabbitmq: createRabbitMqHealthChecker(rabbitMq)
+    };
 
     await rabbitMq.consume({
       queue: "notification-service.events",
@@ -39,20 +44,13 @@ await startHttpServer({
         "user.created",
         "order.created",
         "order.payment_failed",
+        "order.paid",
+        "order.failed",
         "inventory.updated",
         "inventory.insufficient"
       ],
       onMessage: async (payload, routingKey) => {
-        recentNotifications.unshift({
-          routingKey,
-          payload,
-          deliveredAt: new Date().toISOString(),
-          channel: "email+sms"
-        });
-
-        if (recentNotifications.length > 20) {
-          recentNotifications.pop();
-        }
+        handleNotificationMessage(payload, routingKey, recentNotifications, app.locals.logger);
       }
     });
   },

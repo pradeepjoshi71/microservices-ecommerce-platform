@@ -15,3 +15,4 @@ CREATE DATABASE commission_db;
 CREATE DATABASE wishlist_db;
 CREATE DATABASE review_db;
 CREATE DATABASE loyalty_db;
+CREATE DATABASE reconciliation_db;

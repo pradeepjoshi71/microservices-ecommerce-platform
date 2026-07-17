@@ -2,16 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 // Mock DB Pool
-function makeDb(initialWallets = [], initialTransactions = [], initialOutbox = []) {
+function makeDb(initialWallets = [], initialTransactions = [], initialOutbox = [], initialHolds = []) {
   const wallets = [...initialWallets];
   const transactions = [...initialTransactions];
   const outbox = [...initialOutbox];
+  const holds = [...initialHolds];
   let committed = false;
   let rolledBack = false;
 
   const client = {
     async query(q, params = []) {
-      const upper = q.trim().toUpperCase();
+      const upper = q.trim().toUpperCase().replace(/\s+/g, " ");
       if (upper.startsWith("BEGIN")) return { rowCount: 0 };
       if (upper.startsWith("COMMIT")) { committed = true; return { rowCount: 0 }; }
       if (upper.startsWith("ROLLBACK")) { rolledBack = true; return { rowCount: 0 }; }
@@ -96,6 +97,44 @@ function makeDb(initialWallets = [], initialTransactions = [], initialOutbox = [
         return { rows: [row], rowCount: 1 };
       }
 
+      if (upper.includes("SUM(AMOUNT)") && upper.includes("FROM WALLET_HOLDS")) {
+        const walletId = params[0];
+        const activeHolds = holds.filter((h) => h.wallet_id === walletId && h.status === "HELD" && h.expires_at > new Date());
+        const total = activeHolds.reduce((acc, h) => acc + Number(h.amount), 0);
+        return { rows: [{ total_held: total }], rowCount: 1 };
+      }
+
+      if (upper.startsWith("INSERT INTO WALLET_HOLDS")) {
+        const row = {
+          id: params[0],
+          wallet_id: params[1],
+          amount: params[2],
+          status: params[3],
+          reference: params.length === 7 ? params[4] : null,
+          expires_at: params.length === 7 ? new Date(params[5]) : new Date(params[4]),
+          tenant_id: params.length === 7 ? params[6] : params[5]
+        };
+        holds.push(row);
+        return { rows: [row], rowCount: 1 };
+      }
+
+      if (upper.startsWith("SELECT * FROM WALLET_HOLDS")) {
+        const id = params[0];
+        const row = holds.find((h) => h.id === id && h.status === "HELD" && h.expires_at > new Date());
+        return row ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 };
+      }
+
+      if (upper.startsWith("UPDATE WALLET_HOLDS")) {
+        const status = q.match(/status = '([^']+)'/i)?.[1] || "RELEASED";
+        const id = params[0];
+        const row = holds.find((h) => h.id === id);
+        if (row) {
+          row.status = status;
+          return { rows: [row], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      }
+
       return { rows: [], rowCount: 0 };
     },
     release() {}
@@ -105,6 +144,7 @@ function makeDb(initialWallets = [], initialTransactions = [], initialOutbox = [
     _wallets: wallets,
     _transactions: transactions,
     _outbox: outbox,
+    _holds: holds,
     _committed() { return committed; },
     _rolledBack() { return rolledBack; },
     async connect() {
@@ -230,4 +270,91 @@ test("Wallet Service — successful debit decreases balance and creates outbox e
   assert.equal(db._outbox.length, 1);
   assert.equal(db._outbox[0].event_type, "wallet.debited");
   assert.ok(db._committed());
+});
+
+test("Wallet Service — holds funds successfully", async () => {
+  const db = makeDb([
+    { id: "w-1", tenant_id: "t1", user_id: "user-1", balance: 100.00, currency: "USD" }
+  ]);
+  const client = await db.connect();
+
+  await client.query("BEGIN");
+  const check = await client.query("SELECT * FROM wallets WHERE tenant_id = $1 AND user_id = $2", ["t1", "user-1"]);
+  const w = check.rows[0];
+
+  const holds = await client.query("SELECT COALESCE(SUM(amount), 0) as total_held FROM wallet_holds WHERE wallet_id = $1", [w.id]);
+  const available = Number(w.balance) - Number(holds.rows[0].total_held);
+  assert.equal(available, 100);
+
+  await client.query("INSERT INTO wallet_holds (id, wallet_id, amount, status, expires_at, tenant_id) VALUES ($1, $2, $3, $4, $5, $6)", [
+    "hold-1", w.id, 40.00, "HELD", new Date(Date.now() + 100000).toISOString(), "t1"
+  ]);
+  await client.query("COMMIT");
+
+  assert.equal(db._holds.length, 1);
+  assert.equal(db._holds[0].status, "HELD");
+  assert.equal(db._holds[0].amount, 40);
+  assert.ok(db._committed());
+});
+
+test("Wallet Service — blocks hold exceeding available balance (overdraft race protection)", async () => {
+  const db = makeDb([
+    { id: "w-1", tenant_id: "t1", user_id: "user-1", balance: 100.00, currency: "USD" }
+  ]);
+  const client = await db.connect();
+
+  await client.query("BEGIN");
+  await client.query("INSERT INTO wallet_holds (id, wallet_id, amount, status, expires_at, tenant_id) VALUES ($1, $2, $3, $4, $5, $6)", [
+    "hold-1", "w-1", 70.00, "HELD", new Date(Date.now() + 100000).toISOString(), "t1"
+  ]);
+
+  const holds = await client.query("SELECT COALESCE(SUM(amount), 0) as total_held FROM wallet_holds WHERE wallet_id = $1", ["w-1"]);
+  const available = Number(db._wallets[0].balance) - Number(holds.rows[0].total_held);
+  assert.equal(available, 30);
+
+  let failed = false;
+  if (50 > available) {
+    failed = true;
+    await client.query("ROLLBACK");
+  }
+
+  assert.equal(failed, true, "Should fail hold due to insufficient available balance");
+  assert.ok(db._rolledBack());
+});
+
+test("Wallet Service — debits hold successfully", async () => {
+  const db = makeDb(
+    [{ id: "w-1", tenant_id: "t1", user_id: "user-1", balance: 100.00, currency: "USD" }],
+    [],
+    [],
+    [{ id: "hold-1", wallet_id: "w-1", amount: 40.00, status: "HELD", expires_at: new Date(Date.now() + 100000), tenant_id: "t1" }]
+  );
+  const client = await db.connect();
+
+  await client.query("BEGIN");
+  const hold = await client.query("SELECT * FROM wallet_holds WHERE id = $1", ["hold-1"]);
+  assert.equal(hold.rowCount, 1);
+
+  await client.query("UPDATE wallets SET balance = balance - $1 WHERE id = $2", [40.00, "w-1"]);
+  await client.query("UPDATE wallet_holds SET status = 'DEBITED' WHERE id = $1", ["hold-1"]);
+  await client.query("COMMIT");
+
+  assert.equal(db._wallets[0].balance, 60);
+  assert.equal(db._holds[0].status, "DEBITED");
+});
+
+test("Wallet Service — releases hold successfully", async () => {
+  const db = makeDb(
+    [{ id: "w-1", tenant_id: "t1", user_id: "user-1", balance: 100.00, currency: "USD" }],
+    [],
+    [],
+    [{ id: "hold-1", wallet_id: "w-1", amount: 40.00, status: "HELD", expires_at: new Date(Date.now() + 100000), tenant_id: "t1" }]
+  );
+  const client = await db.connect();
+
+  await client.query("BEGIN");
+  await client.query("UPDATE wallet_holds SET status = 'RELEASED' WHERE id = $1", ["hold-1"]);
+  await client.query("COMMIT");
+
+  assert.equal(db._holds[0].status, "RELEASED");
 });

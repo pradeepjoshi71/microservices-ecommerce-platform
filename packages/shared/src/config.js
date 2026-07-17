@@ -78,6 +78,8 @@ try {
       dbName = process.env.REVIEW_DB_NAME || "review_db";
     } else if (serviceDirName === "loyalty-service") {
       dbName = process.env.LOYALTY_DB_NAME || "loyalty_db";
+    } else if (serviceDirName === "reconciliation-service") {
+      dbName = process.env.RECONCILIATION_DB_NAME || "reconciliation_db";
     }
     
     if (dbName) {

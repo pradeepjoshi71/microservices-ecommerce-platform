@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { getEventData } from "./consumers/index.js";
 
 test("Audit Service logical tests", async (t) => {
   const mockDbStore = [];
@@ -26,4 +27,20 @@ test("Audit Service logical tests", async (t) => {
     };
     assert.throws(updateEvent, /immutable/);
   });
+});
+
+test("Audit Service — getEventData tolerates both old and new envelope shapes", () => {
+  const oldShape = { orderId: "order-123", status: "success" };
+  const newShape = {
+    id: "evt-123",
+    specversion: "1.0",
+    type: "order.reconciled",
+    source: "reconciliation-service",
+    time: "2026-07-14T00:00:00Z",
+    data: { orderId: "order-123", status: "success" },
+    tenantId: "t1"
+  };
+
+  assert.deepEqual(getEventData(oldShape), oldShape);
+  assert.deepEqual(getEventData(newShape), newShape.data);
 });

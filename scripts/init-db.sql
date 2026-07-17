@@ -16,3 +16,6 @@ CREATE DATABASE wishlist_db;
 CREATE DATABASE review_db;
 CREATE DATABASE loyalty_db;
 CREATE DATABASE reconciliation_db;
+CREATE DATABASE returns_db;
+CREATE DATABASE embedding_db;
+CREATE DATABASE recommendation_db;

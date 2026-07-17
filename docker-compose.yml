@@ -430,6 +430,7 @@ services:
       SERVICE_NAME: event-store-service
       DATABASE_URL_WALLET: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/wallet_db
       DATABASE_URL_ORDER: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/order_db
+      DATABASE_URL_PRODUCT: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/catalog_db
     depends_on:
       postgres:
         condition: service_healthy
@@ -587,6 +588,109 @@ services:
         condition: service_started
     ports:
       - "4021:4021"
+
+  returns-service:
+    build:
+      context: .
+      dockerfile: services/returns-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4022
+      SERVICE_NAME: returns-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/returns_db
+      ORDER_SERVICE_URL: http://order-service:4004
+      PAYMENT_SERVICE_URL: http://payment-service:4006
+      COMMISSION_SERVICE_URL: http://commission-service:4017
+      INVENTORY_SERVICE_URL: http://inventory-service:4005
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      order-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+      commission-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+    ports:
+      - "4022:4022"
+
+  search-service:
+    build:
+      context: .
+      dockerfile: services/search-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4023
+      SERVICE_NAME: search-service
+      OPENSEARCH_URL: http://opensearch:9200
+      OPENSEARCH_INDEX: products
+      PRODUCT_DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/catalog_db
+      RABBITMQ_URL: amqp://msep:msep-dev-password@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+    ports:
+      - "4023:4023"
+
+  ai-gateway:
+    build:
+      context: .
+      dockerfile: services/ai-gateway/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4024
+      SERVICE_NAME: ai-gateway
+      REDIS_URL: redis://:${REDIS_PASSWORD:-redis-dev-password}@redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "4024:4024"
+
+  embedding-service:
+    build:
+      context: .
+      dockerfile: services/embedding-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4025
+      SERVICE_NAME: embedding-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/embedding_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "4025:4025"
+
+  recommendation-service:
+    build:
+      context: .
+      dockerfile: services/recommendation-service/Dockerfile
+    environment:
+      <<: *common-env
+      PORT: 4026
+      SERVICE_NAME: recommendation-service
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/recommendation_db
+      EMBEDDING_SERVICE_URL: http://embedding-service:4025
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      embedding-service:
+        condition: service_started
+    ports:
+      - "4026:4026"
 
   frontend:
     build:

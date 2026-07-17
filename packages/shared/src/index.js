@@ -16,3 +16,4 @@ export * from "./telemetry.js";
 export * from "./tenant.js";
 export * from "./health.js";
 export * from "./envelope.js";
+export * from "./providers/llm-provider-adapter.js";

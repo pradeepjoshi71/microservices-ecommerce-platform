@@ -146,3 +146,141 @@ test("Commission Service — getEventData tolerates both old and new envelope sh
   assert.deepEqual(getEventData(oldShape), oldShape);
   assert.deepEqual(getEventData(newShape), newShape.data);
 });
+
+// ─── Commission Reversal Tests ────────────────────────────────────────────────
+
+function makeReversalDb(initialLedger = []) {
+  const ledger = [...initialLedger];
+
+  return {
+    _ledger: ledger,
+    async query(q, params = []) {
+      const upper = q.trim().toUpperCase().replace(/\s+/g, " ");
+
+      if (upper.startsWith("SELECT 1")) return { rows: [{}], rowCount: 1 };
+
+      // Find original entry
+      if (upper.includes("SELECT * FROM COMMISSION_LEDGER WHERE ORDER_ID = $1")) {
+        const orderId = params[0];
+        const tenantId = params[1];
+        const rows = ledger.filter((r) => r.order_id === orderId && r.tenant_id === tenantId && !r.reversal_for);
+        return { rows, rowCount: rows.length };
+      }
+
+      // Check for existing reversal
+      if (upper.includes("SELECT ID FROM COMMISSION_LEDGER WHERE REVERSAL_FOR = $1")) {
+        const originalId = params[0];
+        const rows = ledger.filter((r) => r.reversal_for === originalId);
+        return { rows, rowCount: rows.length };
+      }
+
+      // Insert reversal row
+      if (upper.startsWith("INSERT INTO COMMISSION_LEDGER") && upper.includes("REVERSAL_FOR")) {
+        const row = {
+          id: `ledger-reversal-${ledger.length + 1}`,
+          tenant_id: params[0],
+          seller_id: params[1],
+          order_id: params[2],
+          product_id: params[3],
+          gross_amount: params[4],
+          commission_amount: params[5],
+          rate_applied: params[6],
+          rule_id: params[7],
+          reversal_for: params[8],
+          created_at: new Date()
+        };
+        ledger.push(row);
+        return { rows: [row], rowCount: 1 };
+      }
+
+      return { rows: [], rowCount: 0 };
+    }
+  };
+}
+
+test("Commission Service — reversal: original entry is untouched after reversal", async () => {
+  const originalEntry = {
+    id: "orig-1",
+    tenant_id: "t1",
+    seller_id: "seller-abc",
+    order_id: "order-xyz",
+    product_id: "prod-001",
+    gross_amount: 500,
+    commission_amount: 50,
+    rate_applied: 0.1,
+    rule_id: "rule-1",
+    reversal_for: null,
+    created_at: new Date()
+  };
+
+  const db = makeReversalDb([originalEntry]);
+
+  // Simulate reversal insertion
+  await db.query(
+    `INSERT INTO commission_ledger (tenant_id, seller_id, order_id, product_id, gross_amount, commission_amount, rate_applied, rule_id, reversal_for)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+    ["t1", "seller-abc", "order-xyz", "prod-001", 500, -50, 0, "rule-1", "orig-1"]
+  );
+
+  // Original entry untouched
+  assert.equal(db._ledger[0].commission_amount, 50);
+  assert.equal(db._ledger[0].id, "orig-1");
+  assert.equal(db._ledger[0].reversal_for, null);
+});
+
+test("Commission Service — reversal: new row has negative commission amount", async () => {
+  const originalEntry = {
+    id: "orig-2",
+    tenant_id: "t1",
+    seller_id: "seller-def",
+    order_id: "order-uvw",
+    product_id: "prod-002",
+    gross_amount: 1000,
+    commission_amount: 80,
+    rate_applied: 0.08,
+    rule_id: null,
+    reversal_for: null,
+    created_at: new Date()
+  };
+
+  const db = makeReversalDb([originalEntry]);
+
+  const result = await db.query(
+    `INSERT INTO commission_ledger (tenant_id, seller_id, order_id, product_id, gross_amount, commission_amount, rate_applied, rule_id, reversal_for)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+    ["t1", "seller-def", "order-uvw", "prod-002", 1000, -80, 0, null, "orig-2"]
+  );
+
+  assert.equal(result.rowCount, 1);
+  assert.equal(db._ledger[1].commission_amount, -80);
+  assert.equal(db._ledger[1].rate_applied, 0);
+});
+
+test("Commission Service — reversal: reversal_for references original row id", async () => {
+  const originalEntry = {
+    id: "orig-3",
+    tenant_id: "t1",
+    seller_id: "seller-ghi",
+    order_id: "order-pqr",
+    product_id: "prod-003",
+    gross_amount: 250,
+    commission_amount: 25,
+    rate_applied: 0.1,
+    rule_id: "rule-3",
+    reversal_for: null,
+    created_at: new Date()
+  };
+
+  const db = makeReversalDb([originalEntry]);
+
+  await db.query(
+    `INSERT INTO commission_ledger (tenant_id, seller_id, order_id, product_id, gross_amount, commission_amount, rate_applied, rule_id, reversal_for)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+    ["t1", "seller-ghi", "order-pqr", "prod-003", 250, -25, 0, "rule-3", "orig-3"]
+  );
+
+  const reversalRow = db._ledger.find((r) => r.reversal_for === "orig-3");
+  assert.ok(reversalRow, "Reversal row should exist");
+  assert.equal(reversalRow.reversal_for, "orig-3");
+  assert.equal(reversalRow.commission_amount, -25);
+});

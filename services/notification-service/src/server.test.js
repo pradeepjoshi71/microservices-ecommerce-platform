@@ -33,3 +33,64 @@ test("Notification Service — handleNotificationMessage caches and limits histo
 
   assert.equal(cache.length, 20);
 });
+
+test("Notification Service — handles return.requested event", () => {
+  const cache = [];
+  const logger = { info: () => {} };
+
+  handleNotificationMessage(
+    { returnId: "ret-1", orderId: "order-1", customerId: "cust-1", reason: "Item broken" },
+    "return.requested",
+    cache,
+    logger
+  );
+
+  assert.equal(cache.length, 1);
+  assert.equal(cache[0].routingKey, "return.requested");
+  assert.equal(cache[0].payload.returnId, "ret-1");
+  assert.equal(cache[0].channel, "email+sms");
+  assert.ok(cache[0].deliveredAt);
+});
+
+test("Notification Service — handles return.approved event", () => {
+  const cache = [];
+  const logger = { info: () => {} };
+
+  handleNotificationMessage(
+    { returnId: "ret-2", orderId: "order-2" },
+    "return.approved",
+    cache,
+    logger
+  );
+
+  assert.equal(cache[0].routingKey, "return.approved");
+});
+
+test("Notification Service — handles return.rejected event", () => {
+  const cache = [];
+  const logger = { info: () => {} };
+
+  handleNotificationMessage(
+    { returnId: "ret-3", orderId: "order-3", reason: "Policy violation" },
+    "return.rejected",
+    cache,
+    logger
+  );
+
+  assert.equal(cache[0].routingKey, "return.rejected");
+});
+
+test("Notification Service — handles return.completed event", () => {
+  const cache = [];
+  const logger = { info: () => {} };
+
+  handleNotificationMessage(
+    { returnId: "ret-4", orderId: "order-4", refundAmount: 500, currency: "INR" },
+    "return.completed",
+    cache,
+    logger
+  );
+
+  assert.equal(cache[0].routingKey, "return.completed");
+  assert.equal(cache[0].payload.refundAmount, 500);
+});

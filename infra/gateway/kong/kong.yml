@@ -561,6 +561,71 @@ services:
         config:
           path: /dev/stdout
 
+  - name: ai-api
+    url: http://ai-gateway:4024/ai
+    routes:
+      - name: ai-route
+        paths:
+          - /api/v1/ai
+        strip_path: true
+        methods:
+          - GET
+          - POST
+          - OPTIONS
+    plugins:
+      - name: jwt
+        config:
+          claims_to_verify:
+            - exp
+          key_claim_name: iss
+          run_on_preflight: false
+      - name: cors
+        config:
+          origins:
+            - http://localhost:3000
+            - http://shop.dev.local
+            - https://shop.example.com
+            - https://staging.shop.example.internal
+          methods:
+            - GET
+            - POST
+            - OPTIONS
+          headers:
+            - Authorization
+            - Content-Type
+            - X-Correlation-Id
+          exposed_headers:
+            - X-API-Version
+            - X-Platform-Edge
+          credentials: true
+          max_age: 3600
+      - name: rate-limiting
+        config:
+          policy: redis
+          limit_by: consumer
+          minute: 5
+          redis_host: redis
+          redis_port: 6379
+          redis_password: redis-dev-password
+      - name: request-transformer
+        config:
+          remove:
+            headers:
+              - x-internal-token
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: response-transformer
+        config:
+          add:
+            headers:
+              - X-API-Version:v1
+              - X-Platform-Edge:kong
+      - name: file-log
+        config:
+          path: /dev/stdout
+
 upstreams:
   - name: auth-upstream
     targets:

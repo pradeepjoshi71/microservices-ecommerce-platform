@@ -86,6 +86,29 @@ router.post("/void", internalMiddleware, async (req, res) => {
   }
 });
 
+router.post("/refund", internalMiddleware, async (req, res) => {
+  try {
+    const payload = actionSchema.parse(req.body);
+    const response = await paymentProvider.refund(payload.paymentId, {
+      idempotencyKey: payload.idempotencyKey,
+      forceResult: payload.forceResult
+    });
+
+    const statusCode =
+      response.status === "refunded" ? 200
+      : response.status === "pending_verification" ? 202
+      : 400;
+
+    res.status(statusCode).json({
+      payment: response
+    });
+  } catch (error) {
+    res.status(400).json({
+      error: { message: error.message }
+    });
+  }
+});
+
 app.use("/payments", router);
 
 await startHttpServer({

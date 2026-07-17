@@ -47,7 +47,11 @@ await startHttpServer({
         "order.paid",
         "order.failed",
         "inventory.updated",
-        "inventory.insufficient"
+        "inventory.insufficient",
+        "return.requested",
+        "return.approved",
+        "return.rejected",
+        "return.completed"
       ],
       onMessage: async (payload, routingKey) => {
         handleNotificationMessage(payload, routingKey, recentNotifications, app.locals.logger);

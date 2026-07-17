@@ -15,8 +15,11 @@ function makeDb(initialAmbiguous = [], initialAttempts = []) {
       if (upper.startsWith("COMMIT")) { committed = true; return { rowCount: 0 }; }
       if (upper.startsWith("ROLLBACK")) { rolledBack = true; return { rowCount: 0 }; }
 
-      if (upper.startsWith("SELECT ID, ORDER_ID, TENANT_ID, REASON FROM AMBIGUOUS_ORDERS")) {
-        const unresolved = ambiguous.filter((a) => a.status === "unresolved");
+      if (upper.startsWith("SELECT ID, ORDER_ID, TENANT_ID, TYPE, REASON FROM AMBIGUOUS_ORDERS")) {
+        const unresolved = ambiguous.filter((a) => a.status === "unresolved").map((a) => ({
+          ...a,
+          type: a.type || "payment"
+        }));
         return { rows: unresolved, rowCount: unresolved.length };
       }
 
@@ -178,3 +181,110 @@ test("Reconciliation Scheduler — resolves failed/cancelled ambiguous orders", 
   assert.equal(db._attempts[0].status, "FAILED");
   assert.ok(auditEmitted);
 });
+
+test("Reconciliation Scheduler — resolves ambiguous refund via refund retry path", async () => {
+  const db = makeDb([
+    {
+      id: "amb-refund-1",
+      order_id: "ret-abc",
+      tenant_id: "t1",
+      reason: "refund_pending_verification:pay-ref-return-1",
+      status: "unresolved",
+      type: "refund"
+    }
+  ]);
+
+  // orderClient should NOT be called for refund rows
+  const mockOrderClient = {
+    async get() {
+      throw new Error("orderClient should not be called for refund ambiguous rows");
+    }
+  };
+
+  const mockPaymentClient = {
+    async post(url, body) {
+      assert.equal(url, "/payments/refund");
+      assert.equal(body.paymentId, "pay-ref-return-1");
+      return {
+        data: {
+          payment: {
+            paymentId: "pay-ref-return-1",
+            status: "refunded"
+          }
+        }
+      };
+    }
+  };
+
+  let auditEmitted = false;
+  async function mockEmitAudit(event) {
+    assert.equal(event.eventType, "return.reconciled");
+    assert.equal(event.status, "SUCCESS");
+    assert.equal(event.payload.returnId, "ret-abc");
+    auditEmitted = true;
+  }
+
+  const count = await runReconciliationSweep({
+    pool: db,
+    orderClient: mockOrderClient,
+    paymentClient: mockPaymentClient,
+    emitAuditEvent: mockEmitAudit,
+    logger: mockLogger
+  });
+
+  assert.equal(count, 1);
+  assert.equal(db._ambiguous[0].status, "resolved");
+  assert.equal(db._attempts[0].action_taken, "auto_refund_confirmed");
+  assert.equal(db._attempts[0].status, "SUCCESS");
+  assert.ok(auditEmitted);
+});
+
+test("Reconciliation Scheduler — routes by type column correctly without prefix matching", async () => {
+  const db = makeDb([
+    {
+      id: "amb-refund-test",
+      order_id: "ret-xyz",
+      tenant_id: "t1",
+      reason: "metadata-only-no-prefix",
+      status: "unresolved",
+      type: "refund"
+    }
+  ]);
+
+  const mockOrderClient = {
+    async get() {
+      throw new Error("should not call orderClient");
+    }
+  };
+
+  let refundPaymentIdCalled = null;
+  const mockPaymentClient = {
+    async post(url, body) {
+      assert.equal(url, "/payments/refund");
+      refundPaymentIdCalled = body.paymentId;
+      return {
+        data: {
+          payment: {
+            paymentId: body.paymentId,
+            status: "refunded"
+          }
+        }
+      };
+    }
+  };
+
+  async function mockEmitAudit() {}
+
+  const count = await runReconciliationSweep({
+    pool: db,
+    orderClient: mockOrderClient,
+    paymentClient: mockPaymentClient,
+    emitAuditEvent: mockEmitAudit,
+    logger: mockLogger
+  });
+
+  assert.equal(count, 1);
+  assert.equal(db._ambiguous[0].status, "resolved");
+  assert.equal(refundPaymentIdCalled, "metadata-only-no-prefix");
+});
+

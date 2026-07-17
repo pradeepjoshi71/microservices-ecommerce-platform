@@ -12,6 +12,7 @@ import {
   createPgHealthChecker,
   createRedisHealthChecker,
   createRabbitMqHealthChecker,
+  createOutboxWriter,
   z
 } from "@msep/shared";
 import { config } from "./config.js";
@@ -22,6 +23,7 @@ await initializeTelemetry(config.SERVICE_NAME);
 const app = createServiceApp({ serviceName: config.SERVICE_NAME });
 app.use(tenantContextMiddleware);
 const pool = createPgPool({ connectionString: config.DATABASE_URL });
+const outboxWriter = createOutboxWriter(pool, "product");
 const router = express.Router();
 let redis;
 let rabbitMq;
@@ -299,40 +301,54 @@ router.post("/admin/products", async (req, res) => {
 
     const imageUrl = resolveImageUrl(payload);
 
-    if (!imageUrl) {
-      res.status(400).json({
-        error: { message: "Either imageUrl or mediaKey with MEDIA_CDN_BASE_URL is required" }
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const result = await client.query(
+        `
+          INSERT INTO products (sku, name, description, category, price, currency, image_url, tenant_id, seller_id)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          RETURNING id, sku, name, description, category, price, currency, image_url, status, tenant_id, seller_id, created_at, updated_at
+        `,
+        [
+          payload.sku,
+          payload.name,
+          payload.description,
+          payload.category,
+          payload.price,
+          payload.currency,
+          imageUrl,
+          tenantId,
+          sellerId
+        ]
+      );
+
+      const row = result.rows[0];
+      const productRes = createProductResponse(row);
+
+      // Write to transactional outbox
+      await outboxWriter.write(client, {
+        aggregateId: row.id,
+        eventType: "product.created",
+        payload: productRes,
+        tenantId
       });
-      return;
+
+      await client.query("COMMIT");
+
+      await invalidateCache();
+      await syncProductsToSearch([productRes]);
+
+      res.status(201).json({
+        product: productRes
+      });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
     }
-
-    const result = await pool.query(
-      `
-        INSERT INTO products (sku, name, description, category, price, currency, image_url, tenant_id, seller_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        RETURNING id, sku, name, description, category, price, currency, image_url, status, tenant_id, seller_id, created_at, updated_at
-      `,
-      [
-        payload.sku,
-        payload.name,
-        payload.description,
-        payload.category,
-        payload.price,
-        payload.currency,
-        imageUrl,
-        tenantId,
-        sellerId
-      ]
-    );
-
-    await invalidateCache();
-    await rabbitMq.publish("product.created", result.rows[0]);
-    await syncProductsToSearch([createProductResponse(result.rows[0])]);
-
-    const row = result.rows[0];
-    res.status(201).json({
-      product: createProductResponse(row)
-    });
   } catch (error) {
     if (error.name === "ZodError") {
       res.status(400).json({
@@ -366,7 +382,9 @@ router.post("/admin/products/seed", async (req, res) => {
 
   const products = Array.isArray(req.body?.products) ? req.body.products : defaultProducts;
 
+  const client = await pool.connect();
   try {
+    await client.query("BEGIN");
     const inserted = [];
 
     for (const item of products) {
@@ -375,9 +393,14 @@ router.post("/admin/products/seed", async (req, res) => {
       const sellerId = req.headers["x-seller-id"] || payload.sellerId || null;
 
       // Authz: seller can only seed products under their own seller_id
-      if (!assertSellerOwnership(req, res, sellerId)) return;
+      if (!assertSellerOwnership(req, res, sellerId)) {
+        await client.query("ROLLBACK");
+        client.release();
+        return;
+      }
+
       const imageUrl = resolveImageUrl(payload);
-      const result = await pool.query(
+      const result = await client.query(
         `
           INSERT INTO products (sku, name, description, category, price, currency, image_url, tenant_id, seller_id)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -406,8 +429,21 @@ router.post("/admin/products/seed", async (req, res) => {
         ]
       );
 
-      inserted.push(result.rows[0]);
+      const row = result.rows[0];
+      const productRes = createProductResponse(row);
+
+      const isUpdate = new Date(row.updated_at) - new Date(row.created_at) > 1000;
+      await outboxWriter.write(client, {
+        aggregateId: row.id,
+        eventType: isUpdate ? "product.updated" : "product.created",
+        payload: productRes,
+        tenantId
+      });
+
+      inserted.push(row);
     }
+
+    await client.query("COMMIT");
 
     await invalidateCache();
     await syncProductsToSearch(inserted.map(createProductResponse));
@@ -415,9 +451,12 @@ router.post("/admin/products/seed", async (req, res) => {
       products: inserted.map(createProductResponse)
     });
   } catch (error) {
+    await client.query("ROLLBACK");
     res.status(500).json({
       error: { message: error.message || "Unable to seed products" }
     });
+  } finally {
+    client.release();
   }
 });
 

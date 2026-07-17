@@ -57,7 +57,8 @@ function assertAdminKey(req, res) {
 
 const ambiguousOrderSchema = z.object({
   orderId: z.string().uuid(),
-  reason: z.string().min(3)
+  reason: z.string().min(3),
+  type: z.enum(["payment", "refund"]).default("payment")
 });
 
 const manualResolveSchema = z.object({
@@ -70,10 +71,10 @@ router.post("/internal/reconciliation/ambiguous-orders", internalMiddleware, asy
   try {
     const payload = ambiguousOrderSchema.parse(req.body);
     const result = await pool.query(
-      `INSERT INTO ambiguous_orders (order_id, reason, tenant_id)
-       VALUES ($1, $2, $3)
+      `INSERT INTO ambiguous_orders (order_id, reason, type, tenant_id)
+       VALUES ($1, $2, $3, $4)
        RETURNING *`,
-      [payload.orderId, payload.reason, tenantId]
+      [payload.orderId, payload.reason, payload.type, tenantId]
     );
 
     res.status(201).json({ ambiguousOrder: result.rows[0] });

@@ -356,6 +356,56 @@ router.post("/internal/inventory/release", internalMiddleware, async (req, res) 
   }
 });
 
+const restockSchema = z.object({
+  productId: z.string().uuid(),
+  quantity: z.coerce.number().int().positive(),
+  reason: z.string().optional().default("return_completed")
+});
+
+router.post("/internal/restock", internalMiddleware, async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+
+  try {
+    const payload = restockSchema.parse(req.body);
+
+    const result = await pool.query(
+      `UPDATE inventory
+         SET available_quantity = available_quantity + $1,
+             updated_at = NOW()
+       WHERE product_id = $2 AND tenant_id = $3
+       RETURNING product_id, sku, available_quantity, reserved_quantity, reorder_threshold, tenant_id, seller_id, updated_at`,
+      [payload.quantity, payload.productId, tenantId]
+    );
+
+    if (result.rowCount === 0) {
+      res.status(404).json({ error: { message: "Inventory item not found" } });
+      return;
+    }
+
+    const row = result.rows[0];
+    res.json({
+      inventory: {
+        productId: row.product_id,
+        sku: row.sku,
+        availableQuantity: row.available_quantity,
+        reservedQuantity: row.reserved_quantity,
+        reorderThreshold: row.reorder_threshold,
+        tenantId: row.tenant_id,
+        sellerId: row.seller_id || null,
+        updatedAt: row.updated_at
+      },
+      restockedBy: payload.quantity,
+      reason: payload.reason
+    });
+  } catch (error) {
+    if (error.name === "ZodError") {
+      res.status(400).json({ error: { message: error.errors.map((e) => e.message).join(", ") } });
+      return;
+    }
+    res.status(500).json({ error: { message: "Unable to restock inventory" } });
+  }
+});
+
 app.use("/inventory", router);
 
 async function reserveInventoryForOrder(event) {

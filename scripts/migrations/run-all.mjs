@@ -63,6 +63,24 @@ const services = [
     connectionString:
       process.env.RECONCILIATION_DATABASE_URL ||
       "postgres://postgres:postgres@localhost:5432/reconciliation_db"
+  },
+  {
+    migrations: "services/returns-service/src/db/migrations",
+    connectionString:
+      process.env.RETURNS_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/returns_db"
+  },
+  {
+    migrations: "services/embedding-service/src/db/migrations",
+    connectionString:
+      process.env.EMBEDDING_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/embedding_db"
+  },
+  {
+    migrations: "services/recommendation-service/src/db/migrations",
+    connectionString:
+      process.env.RECOMMENDATION_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/recommendation_db"
   }
 ];
 

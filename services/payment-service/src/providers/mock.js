@@ -91,14 +91,21 @@ export class MockPaymentProvider extends PaymentProviderAdapter {
     return response;
   }
 
-  async refund(paymentId, { idempotencyKey } = {}) {
+  async refund(paymentId, { idempotencyKey, forceResult } = {}) {
     if (idempotencyKey && this.txStore.has(idempotencyKey)) {
       return this.txStore.get(idempotencyKey);
     }
 
+    let status = "refunded";
+    if (forceResult === "ambiguous" || forceResult === "timeout") {
+      status = "pending_verification";
+    } else if (forceResult === "failure") {
+      status = "failed";
+    }
+
     const response = {
       paymentId,
-      status: "refunded",
+      status,
       gateway: "mockpay",
       refundedAt: new Date().toISOString()
     };

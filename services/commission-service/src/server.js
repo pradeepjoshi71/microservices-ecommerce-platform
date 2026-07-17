@@ -3,6 +3,7 @@ import {
   createPgPool,
   createServiceApp,
   initializeTelemetry,
+  requireInternalToken,
   startHttpServer,
   tenantContextMiddleware,
   withRequestContext,
@@ -57,6 +58,7 @@ function formatLedger(row) {
     commissionAmount: Number(row.commission_amount),
     rateApplied: Number(row.rate_applied),
     ruleId: row.rule_id,
+    reversalFor: row.reversal_for || null,
     createdAt: row.created_at
   };
 }
@@ -394,6 +396,75 @@ router.post("/ledger", async (req, res) => {
       return;
     }
     res.status(500).json({ error: { message: "Unable to log commission in ledger" } });
+  }
+});
+
+/**
+ * POST /commissions/ledger/reversal
+ * Append a commission reversal ledger entry on refund completion.
+ * The original entry is never modified; a new negative-amount row is inserted.
+ * Requires internal service token.
+ */
+router.post("/ledger/reversal", requireInternalToken(config.INTERNAL_SERVICE_TOKEN), async (req, res) => {
+  const tenantId = req.tenantId || "00000000-0000-0000-0000-000000000000";
+  const { orderId, sellerId } = req.body;
+
+  if (!orderId) {
+    res.status(400).json({ error: { message: "orderId is required" } });
+    return;
+  }
+
+  try {
+    // Find the original commission ledger entry
+    const original = await pool.query(
+      `SELECT * FROM commission_ledger
+       WHERE order_id = $1 AND tenant_id = $2
+         AND (reversal_for IS NULL)
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [orderId, tenantId]
+    );
+
+    if (original.rowCount === 0) {
+      res.status(404).json({ error: { message: "No commission ledger entry found for this order" } });
+      return;
+    }
+
+    const orig = original.rows[0];
+
+    // Guard: don't create duplicate reversal
+    const existingReversal = await pool.query(
+      `SELECT id FROM commission_ledger WHERE reversal_for = $1`,
+      [orig.id]
+    );
+    if (existingReversal.rowCount > 0) {
+      res.json({ ledger: formatLedger({ ...orig, id: existingReversal.rows[0].id }), alreadyReversed: true });
+      return;
+    }
+
+    // Insert reversal row with negative commission amount
+    const reversal = await pool.query(
+      `INSERT INTO commission_ledger
+         (tenant_id, seller_id, order_id, product_id, gross_amount,
+          commission_amount, rate_applied, rule_id, reversal_for)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING *`,
+      [
+        tenantId,
+        orig.seller_id,
+        orig.order_id,
+        orig.product_id,
+        Number(orig.gross_amount),
+        -Number(orig.commission_amount),  // negative = reversal
+        0,                                 // rate not applicable on reversal
+        orig.rule_id || null,
+        orig.id                            // points to original row
+      ]
+    );
+
+    res.status(201).json({ ledger: formatLedger(reversal.rows[0]) });
+  } catch (error) {
+    res.status(500).json({ error: { message: "Unable to record commission reversal" } });
   }
 });
 

@@ -20,7 +20,9 @@ export async function startAuditConsumer(pool, logger) {
     bindings: [
       "order.*",
       "payment.*",
-      "reconciliation.*"
+      "reconciliation.*",
+      "return.*",
+      "commission.reversed"
     ],
     onMessage: async (payload, routingKey) => {
       try {

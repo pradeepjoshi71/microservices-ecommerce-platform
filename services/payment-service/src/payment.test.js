@@ -57,3 +57,38 @@ test("MockPaymentProvider void handles success and failure", async () => {
   const failureRes = await provider.void("payment-2", { forceResult: "failure" });
   assert.equal(failureRes.status, "failed");
 });
+
+test("MockPaymentProvider refund returns refunded by default", async () => {
+  const provider = new MockPaymentProvider();
+
+  const res = await provider.refund("payment-1");
+  assert.equal(res.status, "refunded");
+  assert.ok(res.refundedAt);
+});
+
+test("MockPaymentProvider refund returns pending_verification for ambiguous forceResult", async () => {
+  const provider = new MockPaymentProvider();
+
+  const ambiguousRes = await provider.refund("payment-2", { forceResult: "ambiguous" });
+  assert.equal(ambiguousRes.status, "pending_verification");
+
+  const timeoutRes = await provider.refund("payment-3", { forceResult: "timeout" });
+  assert.equal(timeoutRes.status, "pending_verification");
+});
+
+test("MockPaymentProvider refund returns failed for failure forceResult", async () => {
+  const provider = new MockPaymentProvider();
+
+  const res = await provider.refund("payment-4", { forceResult: "failure" });
+  assert.equal(res.status, "failed");
+});
+
+test("MockPaymentProvider refund is idempotent for same idempotencyKey", async () => {
+  const provider = new MockPaymentProvider();
+
+  const res1 = await provider.refund("payment-5", { idempotencyKey: "refund-key-1" });
+  const res2 = await provider.refund("payment-5", { idempotencyKey: "refund-key-1" });
+
+  assert.deepEqual(res1, res2);
+  assert.equal(res1.status, "refunded");
+});

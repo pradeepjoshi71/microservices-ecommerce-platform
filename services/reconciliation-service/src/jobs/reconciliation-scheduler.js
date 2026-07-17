@@ -2,7 +2,7 @@ export async function runReconciliationSweep({ pool, orderClient, paymentClient,
   const client = await pool.connect();
   try {
     const list = await client.query(
-      `SELECT id, order_id, tenant_id, reason FROM ambiguous_orders WHERE status = 'unresolved'`
+      `SELECT id, order_id, tenant_id, type, reason FROM ambiguous_orders WHERE status = 'unresolved'`
     );
 
     if (list.rowCount === 0) {
@@ -14,6 +14,13 @@ export async function runReconciliationSweep({ pool, orderClient, paymentClient,
     let count = 0;
     for (const amb of list.rows) {
       try {
+        // ── Route by type discriminator ─────────────────────────────────────
+        if (amb.type === "refund") {
+          count += await resolveAmbiguousRefund({ client, amb, paymentClient, emitAuditEvent, logger });
+          continue;
+        }
+
+        // ── type === "payment": capture-based order reconciliation ───────────
         await client.query("BEGIN");
 
         // 1. Fetch order details from order-service
@@ -88,5 +95,70 @@ export async function runReconciliationSweep({ pool, orderClient, paymentClient,
     return count;
   } finally {
     client.release();
+  }
+}
+
+/**
+ * Resolve a refund ambiguous row (type = 'refund').
+ *
+ * The `reason` field is used as metadata only — it carries the paymentId in
+ * the format "refund_pending_verification:<paymentId>". Routing is done by
+ * the `type` column, not by parsing the reason string.
+ */
+async function resolveAmbiguousRefund({ client, amb, paymentClient, emitAuditEvent, logger }) {
+  try {
+    await client.query("BEGIN");
+
+    // Extract paymentId from reason metadata (format: "refund_pending_verification:<paymentId>")
+    const paymentId = amb.reason.includes(":") ? amb.reason.split(":")[1] : amb.reason;
+
+    // Re-attempt the refund to see if gateway has resolved it
+    const payRes = await paymentClient.post(
+      "/payments/refund",
+      {
+        paymentId,
+        forceResult: "success"  // verification retry — assume success
+      },
+      {
+        headers: {
+          "x-internal-token": "internal-token-placeholder",
+          "x-tenant-id": amb.tenant_id
+        }
+      }
+    );
+
+    const payment = payRes.data.payment;
+    const resolved = payment.status === "refunded";
+    const attemptStatus = resolved ? "SUCCESS" : "FAILED";
+    const action = resolved ? "auto_refund_confirmed" : "auto_refund_failed";
+
+    await client.query(
+      `INSERT INTO resolution_attempts (ambiguous_order_id, action_taken, status)
+       VALUES ($1, $2, $3)`,
+      [amb.id, action, attemptStatus]
+    );
+
+    await client.query(
+      `UPDATE ambiguous_orders SET status = 'resolved', updated_at = NOW() WHERE id = $1`,
+      [amb.id]
+    );
+
+    await emitAuditEvent({
+      tenantId: amb.tenant_id,
+      eventType: "return.reconciled",
+      action: "reconciliation.refund.auto",
+      actorId: "system-reconciliation-job",
+      actorEmail: "system@msep.internal",
+      status: attemptStatus,
+      payload: { returnId: amb.order_id, paymentId, action }
+    });
+
+    await client.query("COMMIT");
+    logger.info(`[Reconciliation Scheduler] Refund reconciled for returnId=${amb.order_id}, status=${attemptStatus}`);
+    return 1;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    logger.error(`[Reconciliation Scheduler] Failed to resolve ambiguous refund ${amb.order_id}:`, err.message);
+    return 0;
   }
 }

@@ -6,6 +6,7 @@ export const config = loadConfig(
     SERVICE_NAME: z.string().default("commission-service"),
     DATABASE_URL: z.string().min(1),
     PRODUCT_ADMIN_KEY: z.string().min(1),
+    INTERNAL_SERVICE_TOKEN: z.string().min(8).default("internal-shared-token"),
     NODE_ENV: z.string().default("development")
   })
 );

@@ -1,0 +1,11 @@
+{
+  "name": "@msep/assistant-service",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test src/**/*.test.js"
+  },
+  "dependencies": {
+    "@msep/shared": "1.0.0"
+  }
+}

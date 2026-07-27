@@ -1,0 +1,90 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-ai-cost
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: microservices-ecommerce-platform
+data:
+  ai-cost-dashboard.json: |-
+    {
+      "annotations": {
+        "list": [
+          {
+            "builtIn": 1,
+            "datasource": "-- Grafana --",
+            "enable": true,
+            "hide": true,
+            "name": "Annotations & Alerts",
+            "type": "dashboard"
+          }
+        ]
+      },
+      "editable": true,
+      "id": null,
+      "panels": [
+        {
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+          "id": 1,
+          "title": "AI Cost USD per Service Type (Rate / 5m)",
+          "type": "timeseries",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum(rate(ai_gateway_cost_usd_total[5m])) by (service_type)",
+              "legendFormat": "{{service_type}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+          "id": 2,
+          "title": "AI Request Volume by Service & Tenant",
+          "type": "timeseries",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum(rate(ai_gateway_requests_total[5m])) by (service_type, tenant_id, status)",
+              "legendFormat": "{{service_type}} - {{tenant_id}} ({{status}})",
+              "refId": "B"
+            }
+          ]
+        },
+        {
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+          "id": 3,
+          "title": "AI Token Consumption Rate (Tokens/sec)",
+          "type": "timeseries",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum(rate(ai_gateway_tokens_total[5m])) by (service_type, token_type)",
+              "legendFormat": "{{service_type}} - {{token_type}}",
+              "refId": "C"
+            }
+          ]
+        },
+        {
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+          "id": 4,
+          "title": "Total AI Cost Breakdown (Last 1 Hour)",
+          "type": "table",
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "targets": [
+            {
+              "expr": "sum(increase(ai_gateway_cost_usd_total[1h])) by (service_type, tenant_id)",
+              "format": "table",
+              "instant": true,
+              "refId": "D"
+            }
+          ]
+        }
+      ],
+      "schemaVersion": 38,
+      "style": "dark",
+      "tags": ["ai", "finops", "cost", "gateway"],
+      "title": "AI Platform Per-Service Cost & Usage Dashboard",
+      "uid": "ai-platform-cost-dashboard"
+    }

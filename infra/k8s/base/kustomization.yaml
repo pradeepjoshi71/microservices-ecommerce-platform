@@ -29,3 +29,5 @@ resources:
   - apps/inventory-worker.yaml
   - apps/payment-service.yaml
   - apps/notification-service.yaml
+  - grafana-ai-cost-dashboard.yaml
+

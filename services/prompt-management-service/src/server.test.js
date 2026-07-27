@@ -21,6 +21,12 @@ function makeMockDb(initialTemplates = [], initialVersions = []) {
         return { rows, rowCount: rows.length };
       }
 
+      // SELECT * FROM prompt_templates WHERE tenant_id = $1 AND name = $2
+      if (sql.startsWith("SELECT * FROM prompt_templates WHERE tenant_id = $1 AND name = $2")) {
+        const rows = templates.filter(t => t.tenant_id === params[0] && t.name === params[1]);
+        return { rows, rowCount: rows.length };
+      }
+
       // INSERT INTO prompt_templates
       if (sql.startsWith("INSERT INTO prompt_templates")) {
         const tenantId = params[0];
@@ -275,15 +281,31 @@ async function makeRequest(app, method, url, { body, headers } = {}) {
       }
     }
 
+    const headersMap = {};
     const resMock = {
       statusCode: 200,
-      headers: {},
+      headers: headersMap,
+      setHeader(name, val) {
+        headersMap[name.toLowerCase()] = val;
+      },
+      getHeader(name) {
+        return headersMap[name.toLowerCase()];
+      },
+      removeHeader(name) {
+        delete headersMap[name.toLowerCase()];
+      },
       status(code) {
         this.statusCode = code;
         return this;
       },
       json(data) {
-        resolve({ status: this.statusCode, body: data });
+        resolve({ status: this.statusCode, headers: headersMap, body: data });
+      },
+      send(data) {
+        resolve({ status: this.statusCode, headers: headersMap, body: data });
+      },
+      end(data) {
+        resolve({ status: this.statusCode, headers: headersMap, body: data });
       }
     };
 
@@ -494,3 +516,57 @@ test("Prompt Service — Tenant Isolation: prevents Tenant 2 from accessing Tena
   });
   assert.equal(delRes.status, 404);
 });
+
+test("Prompt Service — Resolution API: resolves active version by template key", async () => {
+  const db = makeMockDb(
+    [{ id: "tmpl-search", tenant_id: "tenant-1", name: "search_assistant", active_version_id: "ver-100", version: 1 }],
+    [{ id: "ver-100", tenant_id: "tenant-1", template_id: "tmpl-search", version_number: 1, content: "Search for {{query}}", input_variables: ["query"], is_active: true }]
+  );
+  const app = createApp(db);
+
+  // 1. Resolve active version via /api/v1/prompts/resolve/:key
+  const res1 = await makeRequest(app, "GET", "/api/v1/prompts/resolve/search_assistant", {
+    headers: {
+      authorization: `Bearer ${viewerToken}`,
+      "x-tenant-id": "tenant-1"
+    }
+  });
+
+  assert.equal(res1.status, 200);
+  assert.equal(res1.body.template.name, "search_assistant");
+  assert.equal(res1.body.active_version.id, "ver-100");
+  assert.equal(res1.body.active_version.content, "Search for {{query}}");
+
+  // 2. Resolve active version via /api/v1/prompts/key/:key/active alias
+  const res2 = await makeRequest(app, "GET", "/api/v1/prompts/key/search_assistant/active", {
+    headers: {
+      authorization: `Bearer ${viewerToken}`,
+      "x-tenant-id": "tenant-1"
+    }
+  });
+
+  assert.equal(res2.status, 200);
+  assert.equal(res2.body.active_version.id, "ver-100");
+
+  // 3. Return 404 for non-existent key
+  const res3 = await makeRequest(app, "GET", "/api/v1/prompts/resolve/non_existent_key", {
+    headers: {
+      authorization: `Bearer ${viewerToken}`,
+      "x-tenant-id": "tenant-1"
+    }
+  });
+
+  assert.equal(res3.status, 404);
+  assert.match(res3.body.error.message, /not found/);
+
+  // 4. Enforce tenant isolation: Tenant 2 resolving Tenant 1's key gets 404
+  const res4 = await makeRequest(app, "GET", "/api/v1/prompts/resolve/search_assistant", {
+    headers: {
+      authorization: `Bearer ${tenant2AdminToken}`,
+      "x-tenant-id": "tenant-2"
+    }
+  });
+
+  assert.equal(res4.status, 404);
+});
+

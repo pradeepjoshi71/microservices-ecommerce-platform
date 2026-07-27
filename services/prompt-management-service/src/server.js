@@ -130,6 +130,56 @@ export function createApp(dbPool) {
     }
   });
 
+  // ─── GET /api/v1/prompts/resolve/:key (Resolve Active Version by Template Key) ─
+  const resolveActiveKeyHandler = async (req, res, next) => {
+    try {
+      const tenantId = req.tenantId;
+      const key = req.params.key;
+
+      const templateRes = await dbPool.query(
+        "SELECT * FROM prompt_templates WHERE tenant_id = $1 AND name = $2",
+        [tenantId, key]
+      );
+
+      if (templateRes.rows.length === 0) {
+        res.status(404).json({
+          error: { message: `Prompt template with key '${key}' not found` }
+        });
+        return;
+      }
+
+      const template = templateRes.rows[0];
+      if (!template.active_version_id) {
+        res.status(404).json({
+          error: { message: `No active version found for prompt template '${key}'` }
+        });
+        return;
+      }
+
+      const versionRes = await dbPool.query(
+        "SELECT * FROM prompt_versions WHERE id = $1 AND tenant_id = $2",
+        [template.active_version_id, tenantId]
+      );
+
+      if (versionRes.rows.length === 0) {
+        res.status(404).json({
+          error: { message: `Active version record not found for prompt template '${key}'` }
+        });
+        return;
+      }
+
+      res.json({
+        template,
+        active_version: versionRes.rows[0]
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  router.get("/resolve/:key", authMiddleware, requireTenant, resolveActiveKeyHandler);
+  router.get("/key/:key/active", authMiddleware, requireTenant, resolveActiveKeyHandler);
+
   // ─── GET /api/v1/prompts/:id (Get Prompt Template by ID) ───────────────────
   router.get("/:id", authMiddleware, requireTenant, async (req, res, next) => {
     try {

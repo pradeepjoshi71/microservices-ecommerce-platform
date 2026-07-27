@@ -21,4 +21,5 @@ data:
   UNLEASH_APP_NAME: {{ .Values.config.unleashAppName | quote }}
   UNLEASH_INSTANCE_ID: {{ .Values.config.unleashInstanceId | quote }}
   FEATURE_PRODUCT_SEARCH_V2: {{ .Values.config.featureProductSearchV2 | quote }}
+  FEATURE_AI_ASSISTANT_ENABLED: {{ .Values.config.featureAiAssistantEnabled | quote }}
   NEXT_PUBLIC_API_BASE_URL: {{ .Values.config.nextPublicApiBaseUrl | quote }}

@@ -81,6 +81,30 @@ const services = [
     connectionString:
       process.env.RECOMMENDATION_DATABASE_URL ||
       "postgres://postgres:postgres@localhost:5432/recommendation_db"
+  },
+  {
+    migrations: "services/prompt-management-service/migrations",
+    connectionString:
+      process.env.PROMPT_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/prompt_db"
+  },
+  {
+    migrations: "services/assistant-service/migrations",
+    connectionString:
+      process.env.ASSISTANT_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/assistant_db"
+  },
+  {
+    migrations: "services/ai-eval-service/migrations",
+    connectionString:
+      process.env.EVAL_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/eval_db"
+  },
+  {
+    migrations: "services/fraud-detection-service/migrations",
+    connectionString:
+      process.env.FRAUD_DATABASE_URL ||
+      "postgres://postgres:postgres@localhost:5432/fraud_db"
   }
 ];
 

@@ -19,4 +19,5 @@ data:
   UNLEASH_APP_NAME: product-service
   UNLEASH_INSTANCE_ID: product-service-cluster
   FEATURE_PRODUCT_SEARCH_V2: "false"
+  FEATURE_AI_ASSISTANT_ENABLED: "true"
   NEXT_PUBLIC_API_BASE_URL: /api/v1

@@ -34,6 +34,7 @@ config:
   unleashAppName: product-service
   unleashInstanceId: product-service-cluster
   featureProductSearchV2: "false"
+  featureAiAssistantEnabled: "true"
   nextPublicApiBaseUrl: /api/v1
 
 externalSecrets:

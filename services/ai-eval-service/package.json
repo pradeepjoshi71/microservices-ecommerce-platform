@@ -1,0 +1,14 @@
+{
+  "name": "@msep/ai-eval-service",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test src/**/*.test.js"
+  },
+  "dependencies": {
+    "@msep/shared": "1.0.0",
+    "express": "^4.19.2",
+    "zod": "^3.23.8"
+  }
+}
